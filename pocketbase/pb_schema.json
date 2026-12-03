@@ -900,6 +900,15 @@
                 "hidden": false,
                 "presentable": false,
                 "required": false
+            },
+            {
+                "id": "cl_colorv0",
+                "name": "color_value",
+                "type": "number",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false
             }
         ]
     },

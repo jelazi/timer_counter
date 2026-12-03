@@ -42,6 +42,10 @@ class ClientModel extends Equatable {
   @HiveField(10)
   final DateTime createdAt;
 
+  /// Null until the user picks one; [CompanyDirectory] then derives a stable palette colour.
+  @HiveField(11)
+  final int? colorValue;
+
   const ClientModel({
     required this.id,
     required this.name,
@@ -54,6 +58,7 @@ class ClientModel extends Equatable {
     this.notes = '',
     this.isArchived = false,
     required this.createdAt,
+    this.colorValue,
   });
 
   /// The client as an invoice party, the shape the PDF invoice prints.
@@ -71,6 +76,7 @@ class ClientModel extends Equatable {
     String? notes,
     bool? isArchived,
     DateTime? createdAt,
+    int? colorValue,
   }) {
     return ClientModel(
       id: id ?? this.id,
@@ -84,6 +90,7 @@ class ClientModel extends Equatable {
       notes: notes ?? this.notes,
       isArchived: isArchived ?? this.isArchived,
       createdAt: createdAt ?? this.createdAt,
+      colorValue: colorValue ?? this.colorValue,
     );
   }
 
@@ -99,6 +106,7 @@ class ClientModel extends Equatable {
     'notes': notes,
     'isArchived': isArchived,
     'createdAt': createdAt.toIso8601String(),
+    if (colorValue != null) 'colorValue': colorValue,
   };
 
   factory ClientModel.fromJson(Map<String, dynamic> json) => ClientModel(
@@ -113,8 +121,9 @@ class ClientModel extends Equatable {
     notes: parseString(json['notes']),
     isArchived: parseBool(json['isArchived']),
     createdAt: parseDate(json['createdAt']),
+    colorValue: json['colorValue'] == null ? null : parseInt(json['colorValue']),
   );
 
   @override
-  List<Object?> get props => [id, name, addressLine1, addressLine2, ico, dic, email, phone, notes, isArchived, createdAt];
+  List<Object?> get props => [id, name, addressLine1, addressLine2, ico, dic, email, phone, notes, isArchived, createdAt, colorValue];
 }

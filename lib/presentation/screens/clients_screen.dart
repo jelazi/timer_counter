@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/theme/desktop_theme.dart';
+import '../../core/utils/company_directory.dart';
 import '../../data/models/client_model.dart';
 import '../../data/repositories/project_repository.dart';
 import '../blocs/client/client_bloc.dart';
 import '../blocs/client/client_event.dart';
 import '../blocs/client/client_state.dart';
 import '../widgets/client_form_dialog.dart';
+import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
 
 class ClientsScreen extends StatefulWidget {
@@ -196,7 +198,7 @@ class _ClientGroup extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.business_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
+                        CompanyBar(color: state?.directory.colorOfClient(client.id) ?? CompanyDirectory.noCompanyColor, height: 30),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(

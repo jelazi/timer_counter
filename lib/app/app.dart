@@ -13,9 +13,11 @@ import '../core/services/pomodoro_alerts.dart';
 import '../core/services/snapshot_diff_service.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/desktop_theme.dart';
+import '../core/utils/company_directory.dart';
 import '../core/utils/platform_utils.dart';
 import '../core/utils/time_formatter.dart';
 import '../data/models/pomodoro_session.dart';
+import '../data/models/project_model.dart';
 import '../data/repositories/category_repository.dart';
 import '../data/repositories/client_repository.dart';
 import '../data/repositories/monthly_hours_target_repository.dart';
@@ -49,6 +51,7 @@ import '../presentation/blocs/timer/timer_event.dart';
 import '../presentation/blocs/timer/timer_state.dart';
 import '../presentation/screens/backup_history_screen.dart';
 import '../presentation/widgets/auth_gate.dart';
+import '../presentation/widgets/company_marks.dart';
 import '../presentation/widgets/pomodoro_card.dart';
 import 'system_tray_service.dart';
 import 'tray_title.dart';
@@ -298,12 +301,18 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
     final display = context.read<SettingsBloc>().state.trayDisplay;
     final timerState = timerBloc.state;
     final timersLoaded = timerState is TimerRunning;
+    final companies = CompanyDirectory(context.read<ClientRepository>().getAll(), context.read<ProjectClientRepository>().getAll());
+    String labelOf(ProjectModel? p) {
+      if (p == null) return 'Unknown';
+      final company = companies.mainClientOf(p.id)?.name;
+      return company == null ? p.name : '$company · ${p.name}';
+    }
 
-    final projectInfos = projectRepo.getActive().map((p) {
+    final projectInfos = sortProjectsByCompany(projectRepo.getActive(), companies).map((p) {
       final tasks = taskRepo.getByProject(p.id);
       return TrayProjectInfo(
         id: p.id,
-        name: p.name,
+        name: labelOf(p),
         tasks: tasks.map((t) => TrayTaskInfo(id: t.id, name: t.name)).toList(),
       );
     }).toList();
@@ -317,7 +326,7 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
               id: t.id,
               projectId: t.projectId,
               taskId: t.taskId,
-              projectName: project?.name ?? 'Unknown',
+              projectName: labelOf(project),
               taskName: task?.name ?? 'Unknown',
               elapsed: TimeFormatter.formatDuration(t.elapsedSeconds, showSeconds: false),
             );
@@ -366,7 +375,7 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
       final p = projectRepo.getById(pair['projectId'] ?? '');
       final t = taskRepo.getById(pair['taskId'] ?? '');
       if (p != null && t != null && !p.isArchived) {
-        recentTaskInfos.add(TrayRecentTaskInfo(projectId: p.id, taskId: t.id, projectName: p.name, taskName: t.name, projectColor: p.colorValue));
+        recentTaskInfos.add(TrayRecentTaskInfo(projectId: p.id, taskId: t.id, projectName: labelOf(p), taskName: t.name, projectColor: p.colorValue));
       }
     }
 

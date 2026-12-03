@@ -22,6 +22,7 @@ import '../blocs/settings/settings_state.dart';
 import '../blocs/timer/timer_bloc.dart';
 import '../blocs/timer/timer_state.dart';
 import '../widgets/client_migration_dialog.dart';
+import '../widgets/company_marks.dart';
 import '../widgets/desktop/desktop_sidebar.dart';
 import 'clients_screen.dart';
 import 'pdf_reports_screen.dart';
@@ -311,6 +312,7 @@ class _SidebarTimerStatus extends StatelessWidget {
           final timer = running.first;
           final project = context.read<ProjectRepository>().getById(timer.projectId);
           final task = context.read<TaskRepository>().getById(timer.taskId);
+          final companies = watchCompanies(context);
           timerCard = GestureDetector(
             onTap: onTap,
             child: MouseRegion(
@@ -324,11 +326,7 @@ class _SidebarTimerStatus extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(color: project != null ? Color(project.colorValue) : mac.tertiaryLabel, shape: BoxShape.circle),
-                    ),
+                    CompanyBar(color: companies.colorOfProject(timer.projectId), width: 3, height: 28),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -339,7 +337,11 @@ class _SidebarTimerStatus extends StatelessWidget {
                             style: textTheme.bodySmall?.copyWith(color: mac.label, fontWeight: FontWeight.w600),
                             overflow: TextOverflow.ellipsis,
                           ),
-                          Text(project?.name ?? '', style: textTheme.bodySmall, overflow: TextOverflow.ellipsis),
+                          Text(
+                            [companies.mainClientOf(timer.projectId)?.name ?? tr('common.no_company'), project?.name ?? ''].where((t) => t.isNotEmpty).join(' · '),
+                            style: textTheme.bodySmall?.copyWith(color: companies.colorOfProject(timer.projectId), fontWeight: FontWeight.w600),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ],
                       ),
                     ),

@@ -1,23 +1,30 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/services/monthly_target_calculator.dart';
 import '../../core/utils/calendar_day.dart';
+import '../../core/utils/company_directory.dart';
 import '../../core/utils/platform_utils.dart';
 import '../../core/utils/time_formatter.dart';
+import '../../data/models/project_model.dart';
 import '../../data/models/running_timer_model.dart';
 import '../../data/repositories/monthly_hours_target_repository.dart';
 import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/task_repository.dart';
 import '../../data/repositories/time_entry_repository.dart';
+import '../blocs/client/client_bloc.dart';
+import '../blocs/client/client_state.dart';
+import '../blocs/statistics/company_statistics.dart';
 import '../blocs/statistics/statistics_bloc.dart';
 import '../blocs/statistics/statistics_event.dart';
 import '../blocs/statistics/statistics_state.dart';
 import '../blocs/timer/timer_bloc.dart';
 import '../blocs/timer/timer_state.dart';
+import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
 
 class StatisticsScreen extends StatefulWidget {
@@ -40,7 +47,38 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
   void _dispatchRange() {
     final dates = _getDateRange(_selectedRange, _periodOffset);
-    context.read<StatisticsBloc>().add(LoadStatistics(startDate: dates.$1, endDate: dates.$2, range: _selectedRange));
+    _loadRange(dates.$1, dates.$2, _selectedRange);
+  }
+
+  void _loadRange(DateTime startDate, DateTime endDate, String range) {
+    _refreshCompanyFilter(context, readCompanies(context));
+    context.read<StatisticsBloc>().add(LoadStatistics(startDate: startDate, endDate: endDate, range: range));
+  }
+
+  void _refreshCompanyFilter(BuildContext context, CompanyDirectory companies) {
+    final state = context.read<StatisticsBloc>().state;
+    if (state is StatisticsLoaded && state.filteredCompanyIds.isNotEmpty) {
+      _applyCompanyFilter(context, companies, state.filteredCompanyIds);
+    }
+  }
+
+  void _applyCompanyFilter(BuildContext context, CompanyDirectory companies, Set<String?> selectedIds) {
+    final bloc = context.read<StatisticsBloc>();
+    final state = bloc.state;
+    final projectIds = <String>{
+      if (selectedIds.isNotEmpty)
+        for (final project in context.read<ProjectRepository>().getAll()) project.id,
+      if (selectedIds.contains(null)) ...[
+        for (final entry in context.read<TimeEntryRepository>().getAll()) entry.projectId,
+        if (context.read<TimerBloc>().state case TimerRunning(:final runningTimers))
+          for (final timer in runningTimers) timer.projectId,
+      ],
+    };
+    final matchingProjectIds = projectIds.where((id) => selectedIds.contains(companies.mainClientOf(id)?.id)).toSet();
+    if (state is StatisticsLoaded && setEquals(selectedIds, state.filteredCompanyIds) && setEquals(selectedIds.isEmpty ? null : matchingProjectIds, state.companyProjectIds)) {
+      return;
+    }
+    bloc.add(FilterStatisticsCompanies(companyIds: selectedIds, matchingProjectIds: matchingProjectIds));
   }
 
   /// Calculate start/end date for a given range and offset
@@ -110,11 +148,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     return [];
   }
 
-  /// Calculate total running timer seconds for timers within the date range, optionally per project.
-  int _runningSecondsInRange(TimerState timerState, DateTime startDate, DateTime endDate) {
-    return _getRunningTimersInRange(timerState, startDate, endDate).fold(0, (sum, t) => sum + t.elapsedSeconds);
-  }
-
   /// Calculate running timer seconds per project within the date range.
   Map<String, int> _runningSecondsPerProject(TimerState timerState, DateTime startDate, DateTime endDate) {
     final map = <String, int>{};
@@ -126,6 +159,15 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return BlocListener<ClientBloc, ClientState>(
+      listener: (context, state) {
+        if (state is ClientLoaded) _refreshCompanyFilter(context, state.directory);
+      },
+      child: _buildStatistics(context),
+    );
+  }
+
+  Widget _buildStatistics(BuildContext context) {
     return BlocBuilder<TimerBloc, TimerState>(
       builder: (context, timerState) {
         return BlocBuilder<StatisticsBloc, StatisticsState>(
@@ -139,7 +181,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                   children: [
                     PaneHeader(title: tr('statistics.title'), actions: [_buildRangeSelector(), _buildCustomRangeButton(context)]),
                     Expanded(
-                      child: Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 20), child: _buildDesktopStatistics(context, state, isMobile, timerState)),
+                      child: Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 20), child: _buildDesktopStatistics(context, state, timerState)),
                     ),
                   ],
                 ),
@@ -147,7 +189,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             }
             return Scaffold(
               backgroundColor: Theme.of(context).colorScheme.surface,
-              body: Padding(padding: const EdgeInsets.all(16), child: _buildMobileStatistics(context, state, isMobile, timerState)),
+              body: Padding(padding: const EdgeInsets.all(16), child: _buildMobileStatistics(context, state, timerState)),
             );
           },
         );
@@ -155,26 +197,38 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  Widget _buildDesktopStatistics(BuildContext context, StatisticsState state, bool isMobile, TimerState timerState) {
+  Widget _buildDesktopStatistics(BuildContext context, StatisticsState state, TimerState timerState) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildHeader(context, state, pane: true),
         const SizedBox(height: 8),
         _buildProjectFilter(context, state),
+        if (state is StatisticsLoaded) _buildCompanyFilter(context, state),
         const SizedBox(height: 16),
         if (state is StatisticsLoaded) ...[
-          _buildSummaryCards(context, state, timerState),
-          if (_selectedRange == 'month') ...[const SizedBox(height: 12), _buildMonthlyTargetsProgress(context, state, timerState)],
-          const SizedBox(height: 24),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 2, child: _buildDailyChart(context, state, timerState)),
-                const SizedBox(width: 16),
-                Expanded(child: _buildProjectDistribution(context, state)),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) => ListView(
+                children: [
+                  _buildSummaryCards(context, state, timerState),
+                  if (_selectedRange == 'month') ...[const SizedBox(height: 12), _buildMonthlyTargetsProgress(context, state, timerState)],
+                  const SizedBox(height: 16),
+                  _buildCompanyChart(context, state),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: (constraints.maxHeight - 120).clamp(430.0, double.infinity),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 2, child: _buildDailyChart(context, state, timerState)),
+                        const SizedBox(width: 16),
+                        Expanded(child: _buildProjectDistribution(context, state)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ] else if (state is StatisticsLoading) ...[
@@ -186,7 +240,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  Widget _buildMobileStatistics(BuildContext context, StatisticsState state, bool isMobile, TimerState timerState) {
+  Widget _buildMobileStatistics(BuildContext context, StatisticsState state, TimerState timerState) {
     final title = Text(tr('statistics.title'), style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold));
 
     if (state is StatisticsLoaded) {
@@ -203,9 +257,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                   _buildHeaderControls(context, state),
                   const SizedBox(height: 8),
                   _buildProjectFilter(context, state),
+                  _buildCompanyFilter(context, state),
                   const SizedBox(height: 16),
                   _buildSummaryCards(context, state, timerState),
                   if (_selectedRange == 'month') ...[const SizedBox(height: 12), _buildMonthlyTargetsProgress(context, state, timerState)],
+                  const SizedBox(height: 16),
+                  _buildCompanyChart(context, state),
                   const SizedBox(height: 16),
                   SizedBox(height: 300, child: _buildDailyChart(context, state, timerState)),
                   const SizedBox(height: 16),
@@ -456,6 +513,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   Widget _buildProjectFilter(BuildContext context, StatisticsState state) {
+    final companies = watchCompanies(context);
     final projects = context.read<ProjectRepository>().getAll().where((p) => !p.isArchived).toList();
     final filteredIds = state is StatisticsLoaded ? state.filteredProjectIds : <String>[];
     final allSelected = filteredIds.isEmpty;
@@ -482,8 +540,8 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               child: FilterChip(
                 label: Text(project.name),
                 selected: isSelected,
-                selectedColor: Color(project.colorValue).withValues(alpha: 0.3),
-                avatar: CircleAvatar(backgroundColor: Color(project.colorValue), radius: 6),
+                selectedColor: companies.colorOfProject(project.id).withValues(alpha: 0.3),
+                avatar: ProjectDot(project: project, size: 12),
                 visualDensity: VisualDensity.compact,
                 onSelected: (selected) {
                   if (allSelected) {
@@ -516,8 +574,53 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
+  Widget _buildCompanyFilter(BuildContext context, StatisticsLoaded state) {
+    final companies = watchCompanies(context);
+    final companyIds = {
+      ...state.filteredCompanyIds,
+      for (final project in context.read<ProjectRepository>().getAll()) companies.mainClientOf(project.id)?.id,
+      for (final project in state.projectStatistics) companies.mainClientOf(project.projectId)?.id,
+    };
+    String companyName(String? id) => (id == null ? null : companies.clientById(id)?.name) ?? tr('common.no_company');
+    final sortedIds = companyIds.where((id) => id == null || companies.clientById(id) != null).toList()..sort((a, b) => companyName(a).compareTo(companyName(b)));
+    if (companyIds.isEmpty) return const SizedBox.shrink();
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          Text(tr('statistics.company_filter')),
+          const SizedBox(width: 8),
+          if (state.filteredCompanyIds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ActionChip(label: Text(tr('common.clear')), onPressed: () => _applyCompanyFilter(context, companies, const {})),
+            ),
+          for (final id in sortedIds)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilterChip(
+                label: Text(companyName(id)),
+                avatar: CircleAvatar(backgroundColor: companies.colorOfClient(id), radius: 6),
+                selectedColor: companies.colorOfClient(id).withValues(alpha: 0.3),
+                selected: state.filteredCompanyIds.contains(id),
+                onSelected: (selected) {
+                  final selectedIds = {...state.filteredCompanyIds};
+                  if (selected) {
+                    selectedIds.add(id);
+                  } else {
+                    selectedIds.remove(id);
+                  }
+                  _applyCompanyFilter(context, companies, selectedIds);
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   void _showCustomRangePicker(BuildContext parentContext) {
-    final statisticsBloc = parentContext.read<StatisticsBloc>();
     final locale = parentContext.locale.languageCode;
     final now = DateTime.now();
 
@@ -667,7 +770,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                     }
                     Navigator.pop(dialogContext);
                     setState(() => _selectedRange = 'custom');
-                    statisticsBloc.add(LoadStatistics(startDate: startDate, endDate: endDate));
+                    _loadRange(startDate, endDate, 'custom');
                   },
                   child: Text(tr('statistics.apply')),
                 ),
@@ -681,8 +784,8 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
 
   Widget _buildSummaryCards(BuildContext context, StatisticsLoaded state, TimerState timerState) {
     // Include running timer seconds for timers within the viewed date range
-    final runningSeconds = _runningSecondsInRange(timerState, state.startDate, state.endDate);
-    final runningPerProject = _runningSecondsPerProject(timerState, state.startDate, state.endDate);
+    final runningPerProject = _runningSecondsPerProject(timerState, state.startDate, state.endDate)..removeWhere((projectId, _) => !state.includesProject(projectId));
+    final runningSeconds = runningPerProject.values.fold(0, (total, seconds) => total + seconds);
 
     // Calculate running billable seconds and revenue
     final projectRepo = context.read<ProjectRepository>();
@@ -899,7 +1002,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     final range = state.range;
 
     // Calculate running timer seconds for the viewed range
-    final runningTimersInRange = _getRunningTimersInRange(timerState, state.startDate, state.endDate);
+    final runningTimersInRange = _getRunningTimersInRange(timerState, state.startDate, state.endDate).where((timer) => state.includesProject(timer.projectId));
 
     // Build chart data based on range
     List<_ChartBar> bars;
@@ -910,6 +1013,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       final entries = timeEntryRepo.getByDateRange(state.startDate, state.endDate);
       final hourlySeconds = List<int>.filled(24, 0);
       for (final entry in entries) {
+        if (!state.includesProject(entry.projectId)) continue;
         final hour = entry.startTime.hour;
         hourlySeconds[hour] += entry.actualDurationSeconds;
       }
@@ -1101,20 +1205,59 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
+  Widget _buildCompanyChart(BuildContext context, StatisticsLoaded state) {
+    final companies = watchCompanies(context);
+    final totals = companySeconds(state.projectStatistics, companies).entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final maxSeconds = totals.isEmpty ? 0 : totals.first.value;
+    final theme = Theme.of(context);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(tr('statistics.hours_by_company'), style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            if (totals.isEmpty) ...[const SizedBox(height: 8), Text(tr('statistics.no_data'))],
+            for (final total in totals) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: Text((total.key == null ? null : companies.clientById(total.key!)?.name) ?? tr('common.no_company'), overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 8),
+                  Text(TimeFormatter.formatHumanReadable(total.value)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              LinearProgressIndicator(
+                value: maxSeconds > 0 ? (total.value / maxSeconds).clamp(0.0, 1.0) : 0,
+                color: companies.colorOfClient(total.key),
+                backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildProjectDistribution(BuildContext context, StatisticsLoaded state) {
     if (state.projectStatistics.isEmpty) {
       return Card(child: Center(child: Text(tr('statistics.no_data'))));
     }
 
+    final companies = watchCompanies(context);
+    final projectColors = projectCompanyShades(state.projectStatistics, companies);
     return Card(
       child: LayoutBuilder(
         builder: (context, constraints) {
           final shouldScroll = constraints.maxHeight < 430;
           final distributionContent = _distributionMode == 'projects'
-              ? _buildProjectPieChart(context, state)
+              ? _buildProjectPieChart(context, state, companies, projectColors)
               : _distributionMode == 'tasks'
-              ? _buildTasksPerProjectPieCharts(context, state)
-              : _buildAllTasksPieChart(context, state);
+              ? _buildTasksPerProjectPieCharts(context, state, companies, projectColors)
+              : _buildAllTasksPieChart(context, state, companies);
 
           final header = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1215,7 +1358,8 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     }
   }
 
-  Widget _buildProjectPieChart(BuildContext context, StatisticsLoaded state) {
+  Widget _buildProjectPieChart(BuildContext context, StatisticsLoaded state, CompanyDirectory companies, Map<String, Color> projectColors) {
+    final projectRepo = context.read<ProjectRepository>();
     return Column(
       children: [
         SizedBox(
@@ -1227,7 +1371,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 return PieChartSectionData(
                   value: ps.totalSeconds.toDouble(),
                   title: '${percentage.toStringAsFixed(0)}%',
-                  color: Color(ps.colorValue),
+                  color: projectColors[ps.projectId]!,
                   radius: 60,
                   titleStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
                 );
@@ -1248,15 +1392,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   children: [
-                    Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(color: Color(ps.colorValue), shape: BoxShape.circle),
-                    ),
+                    CompanyBar(color: projectColors[ps.projectId]!, height: 24),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(ps.projectName, style: Theme.of(context).textTheme.bodySmall, overflow: TextOverflow.ellipsis),
+                      child: _ProjectCompanyLabel(projectId: ps.projectId, project: projectRepo.getById(ps.projectId), name: ps.projectName, companies: companies),
                     ),
+                    const SizedBox(width: 8),
                     Text(TimeFormatter.formatHumanReadable(ps.totalSeconds), style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                   ],
                 ),
@@ -1269,16 +1410,15 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   /// Build per-project task breakdown: one pie chart per project
-  Widget _buildTasksPerProjectPieCharts(BuildContext context, StatisticsLoaded state) {
+  Widget _buildTasksPerProjectPieCharts(BuildContext context, StatisticsLoaded state, CompanyDirectory companies, Map<String, Color> projectColors) {
     final timeEntryRepo = context.read<TimeEntryRepository>();
     final taskRepo = context.read<TaskRepository>();
     final entries = timeEntryRepo.getByDateRange(state.startDate, state.endDate);
-    final filteredIds = state.filteredProjectIds;
 
     // Group entries by project, then by task
     final Map<String, Map<String, int>> projectTaskSeconds = {};
     for (final entry in entries) {
-      if (filteredIds.isNotEmpty && !filteredIds.contains(entry.projectId)) continue;
+      if (!state.includesProject(entry.projectId)) continue;
       projectTaskSeconds.putIfAbsent(entry.projectId, () => {});
       projectTaskSeconds[entry.projectId]![entry.taskId] = (projectTaskSeconds[entry.projectId]![entry.taskId] ?? 0) + entry.actualDurationSeconds;
     }
@@ -1293,16 +1433,14 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       itemBuilder: (context, index) {
         final projectId = sortedProjects[index].key;
         final taskSecondsMap = sortedProjects[index].value;
-        final project = projectRepo.getAll().where((p) => p.id == projectId).toList();
-        final projectName = project.isNotEmpty ? project.first.name : 'Unknown';
-        final projectColor = project.isNotEmpty ? Color(project.first.colorValue) : Colors.grey;
+        final project = projectRepo.getById(projectId);
+        final projectColor = projectColors[projectId] ?? companies.colorOfProject(projectId);
         final totalProjectSeconds = taskSecondsMap.values.fold(0, (s, v) => s + v);
 
         // Build task list sorted by seconds
         final taskEntries = taskSecondsMap.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
 
-        // Generate colors for tasks based on project color
-        final taskColors = _generateTaskColors(projectColor, taskEntries.length);
+        final taskColors = companyShades(projectColor, taskEntries.length);
 
         return Padding(
           padding: EdgeInsets.only(bottom: index < sortedProjects.length - 1 ? 20 : 0),
@@ -1311,19 +1449,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(color: projectColor, shape: BoxShape.circle),
-                  ),
+                  CompanyBar(color: projectColor, height: 24),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Text(
-                      projectName,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: _ProjectCompanyLabel(projectId: projectId, project: project, name: project?.name ?? 'Unknown', companies: companies),
                   ),
+                  const SizedBox(width: 8),
                   Text(TimeFormatter.formatHumanReadable(totalProjectSeconds), style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                 ],
               ),
@@ -1394,20 +1525,17 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   /// Build a single pie chart with all tasks from all projects
-  Widget _buildAllTasksPieChart(BuildContext context, StatisticsLoaded state) {
+  Widget _buildAllTasksPieChart(BuildContext context, StatisticsLoaded state, CompanyDirectory companies) {
     final timeEntryRepo = context.read<TimeEntryRepository>();
     final taskRepo = context.read<TaskRepository>();
     final projectRepo = context.read<ProjectRepository>();
     final entries = timeEntryRepo.getByDateRange(state.startDate, state.endDate);
-    final filteredIds = state.filteredProjectIds;
 
-    // Group by task, tracking project for color
-    final Map<String, int> taskSeconds = {};
-    final Map<String, String> taskToProject = {};
+    final taskSeconds = <({String taskId, String projectId}), int>{};
     for (final entry in entries) {
-      if (filteredIds.isNotEmpty && !filteredIds.contains(entry.projectId)) continue;
-      taskSeconds[entry.taskId] = (taskSeconds[entry.taskId] ?? 0) + entry.actualDurationSeconds;
-      taskToProject.putIfAbsent(entry.taskId, () => entry.projectId);
+      if (!state.includesProject(entry.projectId)) continue;
+      final key = (taskId: entry.taskId, projectId: entry.projectId);
+      taskSeconds.update(key, (seconds) => seconds + entry.actualDurationSeconds, ifAbsent: () => entry.actualDurationSeconds);
     }
 
     final sortedTasks = taskSeconds.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
@@ -1443,18 +1571,18 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             shrinkWrap: true,
             itemCount: sortedTasks.length,
             itemBuilder: (context, index) {
-              final taskId = sortedTasks[index].key;
-              final seconds = sortedTasks[index].value;
-              final task = taskRepo.getById(taskId);
-              final projectId = taskToProject[taskId] ?? '';
-              final project = projectRepo.getAll().where((p) => p.id == projectId).toList();
+              final item = sortedTasks[index];
+              final projectId = item.key.projectId;
+              final task = taskRepo.getById(item.key.taskId);
+              final project = projectRepo.getById(projectId);
               final taskName = task?.name ?? 'Unknown';
-              final projectName = project.isNotEmpty ? project.first.name : '';
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
                   children: [
+                    CompanyBar(color: companies.colorOfProject(projectId), height: 24),
+                    const SizedBox(width: 6),
                     Container(
                       width: 12,
                       height: 12,
@@ -1466,15 +1594,12 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(taskName, style: Theme.of(context).textTheme.bodySmall, overflow: TextOverflow.ellipsis),
-                          if (projectName.isNotEmpty)
-                            Text(
-                              projectName,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 10, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5)),
-                            ),
+                          _ProjectCompanyLabel(projectId: projectId, project: project, name: project?.name ?? '—', companies: companies),
                         ],
                       ),
                     ),
-                    Text(TimeFormatter.formatHumanReadable(seconds), style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 8),
+                    Text(TimeFormatter.formatHumanReadable(item.value), style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                   ],
                 ),
               );
@@ -1485,17 +1610,6 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     );
   }
 
-  /// Generate shade variations of a base color for task breakdown
-  List<Color> _generateTaskColors(Color baseColor, int count) {
-    if (count <= 1) return [baseColor];
-    final hsl = HSLColor.fromColor(baseColor);
-    return List.generate(count, (i) {
-      final lightness = (hsl.lightness + 0.15 - (i * 0.25 / count)).clamp(0.25, 0.75);
-      final hue = (hsl.hue + i * 15) % 360;
-      return hsl.withHue(hue).withLightness(lightness).toColor();
-    });
-  }
-
   /// Generate distinct colors for all-tasks view
   List<Color> _generateDistinctColors(int count) {
     if (count == 0) return [];
@@ -1503,6 +1617,32 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       final hue = (i * 360 / count) % 360;
       return HSLColor.fromAHSL(1.0, hue, 0.65, 0.50).toColor();
     });
+  }
+}
+
+class _ProjectCompanyLabel extends StatelessWidget {
+  final String projectId;
+  final ProjectModel? project;
+  final String name;
+  final CompanyDirectory companies;
+
+  const _ProjectCompanyLabel({required this.projectId, required this.project, required this.name, required this.companies});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        ProjectDot(project: project),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(name, style: Theme.of(context).textTheme.bodySmall, overflow: TextOverflow.ellipsis),
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          child: CompanyChip(client: companies.mainClientOf(projectId), color: companies.colorOfProject(projectId), dense: true),
+        ),
+      ],
+    );
   }
 }
 

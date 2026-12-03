@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/desktop_theme.dart';
 import '../../core/utils/platform_utils.dart';
+import '../../core/utils/company_directory.dart';
 import '../../core/utils/time_formatter.dart';
+import '../../data/models/client_model.dart';
 import '../../data/models/project_model.dart';
 import '../../data/models/task_model.dart';
 import '../../data/models/time_entry_model.dart';
+import 'company_marks.dart';
 
 class TimeEntryListItem extends StatelessWidget {
   final TimeEntryModel entry;
@@ -19,20 +22,26 @@ class TimeEntryListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final projectColor = project != null ? Color(project!.colorValue) : Colors.grey;
-    if (PlatformUtils.isDesktop) return _buildDesktopRow(context, projectColor);
+    final companies = watchCompanies(context);
+    final client = project != null ? companies.mainClientOf(project!.id) : null;
+    final companyColor = project != null ? companies.colorOfProject(project!.id) : CompanyDirectory.noCompanyColor;
+    if (PlatformUtils.isDesktop) return _buildDesktopRow(context, companyColor, client);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        leading: Container(
-          width: 4,
-          height: 40,
-          decoration: BoxDecoration(color: projectColor, borderRadius: BorderRadius.circular(2)),
-        ),
+        leading: CompanyBar(color: companyColor, height: 40),
         title: Row(
           children: [
-            Text(project?.name ?? 'Unknown', style: const TextStyle(fontWeight: FontWeight.w500)),
+            ProjectDot(project: project),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                project?.name ?? 'Unknown',
+                style: const TextStyle(fontWeight: FontWeight.w500),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             if (task != null) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -44,6 +53,10 @@ class TimeEntryListItem extends StatelessWidget {
         ),
         subtitle: Row(
           children: [
+            Flexible(
+              child: CompanyChip(client: client, color: companyColor, dense: true),
+            ),
+            const SizedBox(width: 8),
             Text(
               '${DateFormat('HH:mm').format(entry.startTime)}'
               '${entry.endTime != null ? ' - ${DateFormat('HH:mm').format(entry.endTime!)}' : ''}',
@@ -71,7 +84,7 @@ class TimeEntryListItem extends StatelessWidget {
     );
   }
 
-  Widget _buildDesktopRow(BuildContext context, Color projectColor) {
+  Widget _buildDesktopRow(BuildContext context, Color companyColor, ClientModel? client) {
     final mac = MacColors.of(context);
     final textTheme = Theme.of(context).textTheme;
     final range = '${DateFormat('HH:mm').format(entry.startTime)}${entry.endTime != null ? ' – ${DateFormat('HH:mm').format(entry.endTime!)}' : ''}';
@@ -84,12 +97,15 @@ class TimeEntryListItem extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: projectColor, shape: BoxShape.circle),
+          CompanyBar(color: companyColor, height: 22),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: CompanyChip(client: client, color: companyColor, dense: true),
           ),
           const SizedBox(width: 10),
+          ProjectDot(project: project),
+          const SizedBox(width: 6),
           Text(project?.name ?? 'Unknown', style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
           if (task != null) ...[const SizedBox(width: 6), Text(task!.name, style: textTheme.bodyMedium?.copyWith(color: mac.secondaryLabel))],
           if (entry.notes.isNotEmpty) ...[

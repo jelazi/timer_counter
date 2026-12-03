@@ -1983,6 +1983,7 @@ class PocketBaseSyncService {
     'notes': c.notes,
     'is_archived': c.isArchived,
     'created_at': c.createdAt.toIso8601String(),
+    'color_value': c.colorValue ?? 0,
   };
 
   ClientModel _clientFromMap(Map<String, dynamic> m) => ClientModel(
@@ -1997,6 +1998,10 @@ class PocketBaseSyncService {
     notes: m['notes'] as String? ?? '',
     isArchived: m['is_archived'] as bool? ?? false,
     createdAt: _parseDate(m['created_at']),
+    colorValue: switch (m['color_value']) {
+      final num v when v != 0 => v.toInt(),
+      _ => null,
+    },
   );
 
   // --- Project ↔ client link ---

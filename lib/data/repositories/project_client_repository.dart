@@ -20,9 +20,9 @@ class ProjectClientRepository {
   ProjectClientModel? getById(String id) => _box.get(id);
 
   /// Links of one project in the user's order; the first is the invoice default.
-  List<ProjectClientModel> getByProject(String projectId) => _ordered(_box.values.where((l) => l.projectId == projectId));
+  List<ProjectClientModel> getByProject(String projectId) => ProjectClientModel.ordered(_box.values.where((l) => l.projectId == projectId));
 
-  List<ProjectClientModel> getByClient(String clientId) => _ordered(_box.values.where((l) => l.clientId == clientId));
+  List<ProjectClientModel> getByClient(String clientId) => ProjectClientModel.ordered(_box.values.where((l) => l.clientId == clientId));
 
   ProjectClientModel? find(String projectId, String clientId) {
     for (final link in _box.values) {
@@ -35,7 +35,7 @@ class ProjectClientRepository {
   List<String> clientIdsForProjects(Iterable<String> projectIds) {
     final wanted = projectIds.toSet();
     final ids = <String>[];
-    for (final link in _ordered(_box.values.where((l) => wanted.contains(l.projectId)))) {
+    for (final link in ProjectClientModel.ordered(_box.values.where((l) => wanted.contains(l.projectId)))) {
       if (!ids.contains(link.clientId)) ids.add(link.clientId);
     }
     return ids;
@@ -59,11 +59,4 @@ class ProjectClientRepository {
     }
     await _box.clear();
   }
-
-  /// By position; links with the same position (e.g. from before positions existed) newest first.
-  static List<ProjectClientModel> _ordered(Iterable<ProjectClientModel> links) => links.toList()
-    ..sort((a, b) {
-      final byPosition = a.position.compareTo(b.position);
-      return byPosition != 0 ? byPosition : b.createdAt.compareTo(a.createdAt);
-    });
 }

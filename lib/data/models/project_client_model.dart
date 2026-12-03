@@ -31,6 +31,13 @@ class ProjectClientModel extends Equatable {
 
   const ProjectClientModel({required this.id, required this.projectId, required this.clientId, this.serviceDescription = '', required this.createdAt, this.position = 0});
 
+  /// By position; links with the same position (e.g. from before positions existed) newest first.
+  static List<ProjectClientModel> ordered(Iterable<ProjectClientModel> links) => links.toList()
+    ..sort((a, b) {
+      final byPosition = a.position.compareTo(b.position);
+      return byPosition != 0 ? byPosition : b.createdAt.compareTo(a.createdAt);
+    });
+
   ProjectClientModel copyWith({String? id, String? projectId, String? clientId, String? serviceDescription, DateTime? createdAt, int? position}) {
     return ProjectClientModel(
       id: id ?? this.id,

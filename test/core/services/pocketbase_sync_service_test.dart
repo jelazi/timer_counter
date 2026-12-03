@@ -400,6 +400,22 @@ void main() {
       expect(invoices.getById('i1'), invoice('i1'));
     });
 
+    test('a chosen client colour travels through the server, an unchosen one stays unset', () async {
+      final source = createService();
+      await clients.add(client('c1').copyWith(colorValue: 0xFF43A047));
+      await clients.add(client('c2', name: 'Mateřská škola'));
+      await source.pushClient(clients.getById('c1')!);
+      await source.pushClient(clients.getById('c2')!);
+
+      await clients.deleteAll();
+      await settings.setPocketBaseSyncLedger('');
+      final result = await createService().downloadAll();
+
+      expect(result.error, isNull);
+      expect(clients.getById('c1')?.colorValue, 0xFF43A047);
+      expect(clients.getById('c2')?.colorValue, isNull);
+    });
+
     test('the client the user put at the top of a project is offered first', () async {
       await projectClients.add(link('top', clientId: 'first', at: DateTime(2026, 1, 1)).copyWith(position: 0));
       await projectClients.add(link('below', clientId: 'second', at: DateTime(2026, 6, 1)).copyWith(position: 1));

@@ -59,8 +59,10 @@ class StatisticsLoaded extends StatisticsState {
   final List<ProjectStatistic> projectStatistics;
   final List<DailyStatistic> dailyStatistics;
   final List<String> filteredProjectIds;
+  final Set<String?> filteredCompanyIds;
+  final Set<String>? companyProjectIds;
 
-  const StatisticsLoaded({
+  StatisticsLoaded({
     required this.startDate,
     required this.endDate,
     required this.range,
@@ -69,10 +71,18 @@ class StatisticsLoaded extends StatisticsState {
     required this.nonBillableSeconds,
     required this.totalRevenue,
     required this.averageDailySeconds,
-    required this.projectStatistics,
-    required this.dailyStatistics,
-    this.filteredProjectIds = const [],
-  });
+    required List<ProjectStatistic> projectStatistics,
+    required List<DailyStatistic> dailyStatistics,
+    List<String> filteredProjectIds = const [],
+    Set<String?> filteredCompanyIds = const {},
+    Set<String>? companyProjectIds,
+  }) : projectStatistics = List.unmodifiable(projectStatistics),
+       dailyStatistics = List.unmodifiable(dailyStatistics),
+       filteredProjectIds = List.unmodifiable(filteredProjectIds),
+       filteredCompanyIds = Set.unmodifiable(filteredCompanyIds),
+       companyProjectIds = companyProjectIds == null ? null : Set.unmodifiable(companyProjectIds);
+
+  bool includesProject(String projectId) => (filteredProjectIds.isEmpty || filteredProjectIds.contains(projectId)) && (companyProjectIds?.contains(projectId) ?? true);
 
   @override
   List<Object?> get props => [
@@ -87,6 +97,8 @@ class StatisticsLoaded extends StatisticsState {
     projectStatistics,
     dailyStatistics,
     filteredProjectIds,
+    filteredCompanyIds,
+    companyProjectIds,
   ];
 }
 

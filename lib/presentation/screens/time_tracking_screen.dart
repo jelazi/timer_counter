@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/services/earnings.dart';
 import '../../core/services/monthly_target_calculator.dart';
 import '../../core/utils/calendar_day.dart';
+import '../../core/utils/company_directory.dart';
 import '../../core/utils/time_formatter.dart';
 import '../../data/models/project_model.dart';
 import '../../data/models/task_model.dart';
@@ -18,6 +19,7 @@ import '../blocs/settings/settings_state.dart';
 import '../blocs/timer/timer_bloc.dart';
 import '../blocs/timer/timer_event.dart';
 import '../blocs/timer/timer_state.dart';
+import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
 import '../widgets/pomodoro_card.dart';
 import '../widgets/time_entry_list_item.dart';
@@ -123,6 +125,7 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
     final projectRepo = context.read<ProjectRepository>();
     final taskRepo = context.read<TaskRepository>();
     final recentPairs = settingsRepo.getRecentTasks();
+    final companies = watchCompanies(context);
 
     // Collect running project+task pairs
     final runningPairs = timerState.runningTimers.map((t) => '${t.projectId}:${t.taskId}').toSet();
@@ -149,34 +152,17 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
           Wrap(
             spacing: 8,
             runSpacing: 6,
-            children: validRecent.map((r) {
-              final isRunning = runningPairs.contains('${r.project.id}:${r.task.id}');
-              final isSelected = _selectedProject?.id == r.project.id && _selectedTask?.id == r.task.id;
-              return ActionChip(
-                avatar: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: Color(r.project.colorValue).withValues(alpha: isRunning ? 0.4 : 1.0),
-                    shape: BoxShape.circle,
-                  ),
+            children: [
+              for (final r in validRecent)
+                _RecentTaskChip(
+                  project: r.project,
+                  task: r.task,
+                  companies: companies,
+                  isRunning: runningPairs.contains('${r.project.id}:${r.task.id}'),
+                  isSelected: _selectedProject?.id == r.project.id && _selectedTask?.id == r.task.id,
+                  onPressed: () => _selectRecentTask(r.project.id, r.task.id),
                 ),
-                label: Text(
-                  r.task.name,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                    color: isRunning ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35) : null,
-                  ),
-                ),
-                side: isRunning
-                    ? BorderSide(color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2))
-                    : isSelected
-                    ? BorderSide(color: Color(r.project.colorValue), width: 2)
-                    : null,
-                onPressed: isRunning ? null : () => _selectRecentTask(r.project.id, r.task.id),
-              );
-            }).toList(),
+            ],
           ),
         ],
       ),
@@ -210,7 +196,8 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
   }
 
   Widget _buildContent(BuildContext context, TimerRunning timerState, SettingsState settingsState) {
-    final projects = context.read<ProjectRepository>().getActive();
+    final companies = watchCompanies(context);
+    final projects = sortProjectsByCompany(context.read<ProjectRepository>().getActive(), companies);
     final buttonMode = _getButtonMode(timerState);
     final isRunning = timerState.runningTimers.isNotEmpty;
 
@@ -259,22 +246,13 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
                                   ),
                                   isExpanded: true,
                                   initialValue: _selectedProject,
-                                  items: projects.map((project) {
-                                    return DropdownMenuItem(
-                                      value: project,
-                                      child: Row(
-                                        children: [
-                                          Container(
-                                            width: 10,
-                                            height: 10,
-                                            decoration: BoxDecoration(color: Color(project.colorValue), shape: BoxShape.circle),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(child: Text(project.name, overflow: TextOverflow.ellipsis)),
-                                        ],
+                                  items: [
+                                    for (final project in projects)
+                                      DropdownMenuItem(
+                                        value: project,
+                                        child: ProjectWithCompanyLabel(project: project, companies: companies),
                                       ),
-                                    );
-                                  }).toList(),
+                                  ],
                                   onChanged: (project) {
                                     setState(() => _selectedProject = project);
                                     if (project != null) _loadTasks(project.id);
@@ -310,22 +288,13 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
                                     ),
                                     isExpanded: true,
                                     initialValue: _selectedProject,
-                                    items: projects.map((project) {
-                                      return DropdownMenuItem(
-                                        value: project,
-                                        child: Row(
-                                          children: [
-                                            Container(
-                                              width: 10,
-                                              height: 10,
-                                              decoration: BoxDecoration(color: Color(project.colorValue), shape: BoxShape.circle),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Expanded(child: Text(project.name, overflow: TextOverflow.ellipsis)),
-                                          ],
+                                    items: [
+                                      for (final project in projects)
+                                        DropdownMenuItem(
+                                          value: project,
+                                          child: ProjectWithCompanyLabel(project: project, companies: companies),
                                         ),
-                                      );
-                                    }).toList(),
+                                    ],
                                     onChanged: (project) {
                                       setState(() => _selectedProject = project);
                                       if (project != null) _loadTasks(project.id);
@@ -467,7 +436,9 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
     final taskRepo = context.read<TaskRepository>();
     final project = projectRepo.getById(timer.projectId);
     final task = taskRepo.getById(timer.taskId);
-    final projectColor = project != null ? Color(project.colorValue) : Colors.grey;
+    final companies = watchCompanies(context);
+    final client = companies.mainClientOf(timer.projectId);
+    final projectColor = companies.colorOfProject(timer.projectId);
 
     final isMobile = MediaQuery.of(context).size.width < 600;
 
@@ -502,7 +473,7 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  task?.name ?? '',
+                  [task?.name ?? '', client?.name ?? tr('common.no_company')].where((t) => t.isNotEmpty).join(' · '),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -550,7 +521,8 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
     final taskRepo = context.read<TaskRepository>();
     final project = projectRepo.getById(timer.projectId);
     final task = taskRepo.getById(timer.taskId);
-    final projectColor = project != null ? Color(project.colorValue) : Colors.grey;
+    final companies = watchCompanies(context);
+    final projectColor = companies.colorOfProject(timer.projectId);
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -575,10 +547,22 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    project?.name ?? 'Unknown Project',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      ProjectDot(project: project),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          project?.name ?? 'Unknown Project',
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: CompanyChip(client: companies.mainClientOf(timer.projectId), color: projectColor, dense: true),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -831,3 +815,72 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
 }
 
 enum _ButtonMode { start, stop, switchTimer }
+
+class _RecentTaskChip extends StatelessWidget {
+  final ProjectModel project;
+  final TaskModel task;
+  final CompanyDirectory companies;
+  final bool isRunning;
+  final bool isSelected;
+  final VoidCallback onPressed;
+
+  const _RecentTaskChip({required this.project, required this.task, required this.companies, required this.isRunning, required this.isSelected, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = companies.colorOfProject(project.id);
+    final client = companies.mainClientOf(project.id);
+    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.35);
+    return Opacity(
+      opacity: isRunning ? 0.5 : 1,
+      child: Material(
+        color: color.withValues(alpha: isSelected ? 0.18 : 0.07),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: isSelected ? color : color.withValues(alpha: 0.35), width: isSelected ? 2 : 1),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: isRunning ? null : onPressed,
+          child: IntrinsicHeight(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 4, color: color),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        task.name,
+                        style: theme.textTheme.bodySmall?.copyWith(fontWeight: isSelected ? FontWeight.bold : FontWeight.w600, color: isRunning ? muted : null),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            client?.name ?? tr('common.no_company'),
+                            style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 6),
+                          ProjectDot(project: project, size: 6),
+                          const SizedBox(width: 4),
+                          Text(project.name, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurface.withValues(alpha: 0.6))),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

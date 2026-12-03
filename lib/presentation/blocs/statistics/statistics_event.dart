@@ -35,3 +35,15 @@ class FilterStatisticsProjects extends StatisticsEvent {
   @override
   List<Object?> get props => [projectIds];
 }
+
+class FilterStatisticsCompanies extends StatisticsEvent {
+  final Set<String?> companyIds;
+  final Set<String> matchingProjectIds;
+
+  FilterStatisticsCompanies({required Set<String?> companyIds, required Set<String> matchingProjectIds})
+    : companyIds = Set.unmodifiable(companyIds),
+      matchingProjectIds = Set.unmodifiable(matchingProjectIds);
+
+  @override
+  List<Object?> get props => [companyIds, matchingProjectIds];
+}

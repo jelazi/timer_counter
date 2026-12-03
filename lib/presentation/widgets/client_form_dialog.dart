@@ -1,19 +1,32 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/utils/company_directory.dart';
 import '../../data/models/client_model.dart';
+import '../blocs/client/client_bloc.dart';
+import '../blocs/client/client_state.dart';
 
 /// Create or edit a client. Returns the saved [ClientModel], or null when cancelled.
 class ClientFormDialog extends StatefulWidget {
   final ClientModel? client;
+  final Color initialColor;
 
-  const ClientFormDialog({super.key, this.client});
+  const ClientFormDialog({super.key, this.client, required this.initialColor});
 
-  static Future<ClientModel?> show(BuildContext context, {ClientModel? client}) => showDialog<ClientModel>(
-    context: context,
-    builder: (_) => ClientFormDialog(client: client),
-  );
+  static Future<ClientModel?> show(BuildContext context, {ClientModel? client}) {
+    final clientState = context.read<ClientBloc>().state;
+    final initialColor = switch (clientState) {
+      ClientLoaded(:final directory) when client != null => directory.colorOfClient(client.id),
+      ClientLoaded(:final clients) => CompanyDirectory.suggestColor(clients),
+      _ => CompanyDirectory.palette.first,
+    };
+    return showDialog<ClientModel>(
+      context: context,
+      builder: (_) => ClientFormDialog(client: client, initialColor: initialColor),
+    );
+  }
 
   @override
   State<ClientFormDialog> createState() => _ClientFormDialogState();
@@ -29,11 +42,13 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
   late final TextEditingController _email;
   late final TextEditingController _phone;
   late final TextEditingController _notes;
+  late Color _color;
 
   @override
   void initState() {
     super.initState();
     final c = widget.client;
+    _color = widget.initialColor;
     _name = TextEditingController(text: c?.name ?? '');
     _ico = TextEditingController(text: c?.ico ?? '');
     _dic = TextEditingController(text: c?.dic ?? '');
@@ -66,6 +81,7 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
         email: _email.text.trim(),
         phone: _phone.text.trim(),
         notes: _notes.text.trim(),
+        colorValue: _color.toARGB32(),
       ),
     );
   }
@@ -115,6 +131,8 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
                 ),
                 gap,
                 _field(_notes, 'clients.notes', maxLines: 3),
+                const SizedBox(height: 16),
+                _ColorPicker(selected: _color, onChanged: (c) => setState(() => _color = c)),
               ],
             ),
           ),
@@ -123,6 +141,49 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('common.cancel'))),
         FilledButton(onPressed: _save, child: Text(tr('common.save'))),
+      ],
+    );
+  }
+}
+
+class _ColorPicker extends StatelessWidget {
+  final Color selected;
+  final ValueChanged<Color> onChanged;
+
+  const _ColorPicker({required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(tr('clients.color'), style: theme.textTheme.labelLarge),
+        const SizedBox(height: 2),
+        Text(tr('clients.color_hint'), style: theme.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final color in CompanyDirectory.palette)
+              InkWell(
+                key: ValueKey('client-color-${color.toARGB32()}'),
+                onTap: () => onChanged(color),
+                customBorder: const CircleBorder(),
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: selected.toARGB32() == color.toARGB32() ? theme.colorScheme.onSurface : Colors.transparent, width: 3),
+                  ),
+                  child: selected.toARGB32() == color.toARGB32() ? const Icon(Icons.check, color: Colors.white, size: 16) : null,
+                ),
+              ),
+          ],
+        ),
       ],
     );
   }

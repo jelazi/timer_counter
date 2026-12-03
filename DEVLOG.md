@@ -1,5 +1,54 @@
 # Development Log
 
+## 2026-12-03 — feat: company colours across the app (company/billing redesign, phase 1)
+
+### What was done
+
+- Owner interview (grilling) on making it clear which company each piece of work belongs to and on reworking
+  billing; all 16 decisions written to `docs/company-billing-spec.md` (phase 1 colours, phase 2 targets,
+  phase 3 billing + report generator + invoice versions).
+- `ClientModel.colorValue` (HiveField 11, nullable); adapter regenerated (other adapters restored). Sync field
+  `clients.color_value` (0 = not chosen) in `_clientToMap` / `_clientFromMap`; `pocketbase/pb_schema.json` and the
+  local `pb_schema_clients_addon.json` get the `color_value` number field (not applied to the server yet).
+- `core/utils/company_directory.dart` — `CompanyDirectory`: main company of a project (first link by
+  `ProjectClientModel.ordered`, moved from the repository into the model), `colorOfProject` / `colorOfClient`,
+  grey for no company; companies without a chosen colour get an unused palette colour by creation order (same on
+  every device, nothing written); `suggestColor` for a new company. `ClientLoaded.directory` caches it.
+- `widgets/company_marks.dart` — `watchCompanies` / `readCompanies`, `CompanyBar`, `CompanyChip`, `ProjectDot`,
+  `ProjectWithCompanyLabel`, `sortProjectsByCompany`.
+- Time tracking: recent tasks are cards with a company-colour stripe, task name, company name and project dot
+  (still in time order); project pickers (time tracking, start timer dialog) sorted by company with company bar,
+  project dot and company chip; running badge/card in the company colour with the company name. Home sidebar
+  timer card, `TimeEntryListItem` (mobile + desktop row) use company bar + chip + project dot; task colours are no
+  longer shown there. Tray menu labels are `Company · Project`, projects sorted by company.
+- Clients: colour picker in `ClientFormDialog` (initial colour resolved by `show` in the caller's context), colour
+  bar in the clients list. New keys `clients.color`, `clients.color_hint`.
+- Codex (separate worktree, reviewed): time entries overview — company filter chips (incl. „Bez firmy“), optional
+  group-by-company inside days, company marks on rows; statistics — `FilterStatisticsCompanies` event/state
+  (intersects with the persisted project filter, company selection not persisted), „Hodiny podle firem“ chart,
+  project charts in shades of the company colour (`blocs/statistics/company_statistics.dart`); keys
+  `statistics.company_filter`, `statistics.hours_by_company`, `time_entries.company_filter`,
+  `time_entries.group_by_company`, `time_entries.no_entries_company_filter`, `common.no_company`.
+
+### What was fixed
+
+- Codex's sandbox could not run the Flutter SDK; I fixed one analyzer error in its test (`fold<int>`), ran format
+  (width 180, the project's width), analyze and tests myself.
+
+### Current state
+
+- `flutter analyze --no-pub`: no issues. `TZ=Europe/Prague flutter test --no-pub`: 214 passed (new:
+  `company_directory_test`, client colour sync round trip, `client_colour_test`, `client_form_colour_test`,
+  Codex's `company_statistics_test`, `statistics_company_filter_test`).
+- Not run in the app yet; nothing installed.
+
+### Pending / next steps
+
+- Owner: import `pocketbase/pb_schema_clients_addon.json` again (adds `clients.color_value`) after a server backup;
+  until then client colours stay local and the derived palette colours are used on other devices.
+- Owner check in the app: colours on time tracking, overview, statistics, clients; pick colours for the companies.
+- Phase 2 (company/project monthly targets), then phase 3 (billing).
+
 ## 2026-11-24 (part 11) — fix: timer header icon in the tray menu as large as the pomodoro one
 
 ### What was done

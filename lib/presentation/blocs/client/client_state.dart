@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 
+import '../../../core/utils/company_directory.dart';
 import '../../../data/models/client_model.dart';
 import '../../../data/models/project_client_model.dart';
 
@@ -21,7 +22,9 @@ class ClientLoaded extends ClientState {
   /// Set when the last action was refused, e.g. deleting a client that has invoices.
   final String? message;
 
-  const ClientLoaded({required this.clients, required this.links, this.message});
+  ClientLoaded({required this.clients, required this.links, this.message});
+
+  late final CompanyDirectory directory = CompanyDirectory(clients, links);
 
   List<ProjectClientModel> linksOfClient(String clientId) => links.where((l) => l.clientId == clientId).toList();
 

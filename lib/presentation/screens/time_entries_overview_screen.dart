@@ -6,7 +6,9 @@ import 'package:uuid/uuid.dart';
 import '../../core/services/monthly_target_calculator.dart';
 import '../../core/services/pocketbase_sync_service.dart';
 import '../../core/utils/calendar_day.dart';
+import '../../core/utils/company_directory.dart';
 import '../../core/utils/time_formatter.dart';
+import '../../data/models/client_model.dart';
 import '../../data/models/project_model.dart';
 import '../../core/services/earnings.dart';
 import '../../data/models/running_timer_model.dart';
@@ -23,6 +25,7 @@ import '../blocs/timer/timer_bloc.dart';
 import '../blocs/timer/timer_event.dart';
 import '../blocs/timer/timer_state.dart';
 import '../widgets/app_switch_tile.dart';
+import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
 
 class TimeEntriesOverviewScreen extends StatefulWidget {
@@ -34,6 +37,8 @@ class TimeEntriesOverviewScreen extends StatefulWidget {
 
 class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
   late DateTime _selectedMonth;
+  final _selectedCompanyIds = <String?>{};
+  bool _groupByCompany = false;
 
   @override
   void initState() {
@@ -196,22 +201,34 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
     final projectRepo = context.read<ProjectRepository>();
     final taskRepo = context.read<TaskRepository>();
     final isMobile = MediaQuery.of(context).size.width < 600;
+    final companies = watchCompanies(context);
 
-    final entries = timeEntryRepo.getByDateRange(_monthStart, _monthEnd.add(const Duration(seconds: 1)));
+    final monthEntries = timeEntryRepo.getByDateRange(_monthStart, _monthEnd.add(const Duration(seconds: 1)));
+    bool includesProject(String projectId) => _selectedCompanyIds.isEmpty || _selectedCompanyIds.contains(companies.mainClientOf(projectId)?.id);
+    final entries = monthEntries.where((entry) => includesProject(entry.projectId)).toList();
+    final companyControls = _buildCompanyControls(context, companies, monthEntries);
 
     if (entries.isEmpty) {
-      return Center(
+      final emptyMessage = Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(Icons.event_busy, size: 64, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.3)),
             const SizedBox(height: 16),
             Text(
-              tr('time_entries.no_entries_month'),
+              tr(monthEntries.isEmpty ? 'time_entries.no_entries_month' : 'time_entries.no_entries_company_filter'),
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5)),
             ),
           ],
         ),
+      );
+      if (monthEntries.isEmpty && _selectedCompanyIds.isEmpty) return emptyMessage;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          companyControls,
+          Expanded(child: emptyMessage),
+        ],
       );
     }
 
@@ -227,7 +244,11 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
 
     // Month total (including running timers)
     final timerState = context.read<TimerBloc>().state;
-    final runningTimersInMonth = _getRunningTimersInRange(timerState, _monthStart, _monthEnd.add(const Duration(seconds: 1)));
+    final runningTimersInMonth = _getRunningTimersInRange(
+      timerState,
+      _monthStart,
+      _monthEnd.add(const Duration(seconds: 1)),
+    ).where((timer) => includesProject(timer.projectId)).toList();
     final runningSecondsMonth = runningTimersInMonth.fold(0, (sum, t) => sum + t.elapsedSeconds);
     final totalSeconds = entries.fold(0, (sum, e) => sum + e.actualDurationSeconds) + runningSecondsMonth;
     final monthEarned = Earnings.ofEntries(entries, projectRepo.getById) + Earnings.ofRunning(runningTimersInMonth, projectRepo.getById);
@@ -235,6 +256,7 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
     final summaryWidgets = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        companyControls,
         // Month total card
         Card(
           child: Padding(
@@ -261,7 +283,7 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
         const SizedBox(height: 12),
 
         // Monthly targets progress
-        _buildMonthlyTargetsProgress(context, entries, projectRepo),
+        _buildMonthlyTargetsProgress(context, monthEntries, projectRepo),
       ],
     );
 
@@ -274,7 +296,7 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
           final dayIndex = index - 1;
           final day = sortedDays[dayIndex];
           final dayEntries = grouped[day]!..sort((a, b) => b.startTime.compareTo(a.startTime));
-          return _buildDaySection(context, day, dayEntries, projectRepo, taskRepo, settingsState);
+          return _buildDaySection(context, day, dayEntries, projectRepo, taskRepo, settingsState, companies, runningTimersInMonth);
         },
       );
     }
@@ -289,11 +311,51 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
             itemBuilder: (context, index) {
               final day = sortedDays[index];
               final dayEntries = grouped[day]!..sort((a, b) => b.startTime.compareTo(a.startTime));
-              return _buildDaySection(context, day, dayEntries, projectRepo, taskRepo, settingsState);
+              return _buildDaySection(context, day, dayEntries, projectRepo, taskRepo, settingsState, companies, runningTimersInMonth);
             },
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCompanyControls(BuildContext context, CompanyDirectory companies, List<TimeEntryModel> entries) {
+    final companyIds = {..._selectedCompanyIds, for (final entry in entries) companies.mainClientOf(entry.projectId)?.id};
+    String companyName(String? id) => (id == null ? null : companies.clientById(id)?.name) ?? tr('common.no_company');
+    final sortedIds = companyIds.where((id) => id == null || companies.clientById(id) != null).toList()..sort((a, b) => companyName(a).compareTo(companyName(b)));
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          FilterChip(label: Text(tr('time_entries.group_by_company')), selected: _groupByCompany, onSelected: (selected) => setState(() => _groupByCompany = selected)),
+          const SizedBox(width: 12),
+          Text(tr('time_entries.company_filter')),
+          const SizedBox(width: 8),
+          if (_selectedCompanyIds.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ActionChip(label: Text(tr('common.clear')), onPressed: () => setState(_selectedCompanyIds.clear)),
+            ),
+          for (final id in sortedIds)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilterChip(
+                label: Text(companyName(id)),
+                avatar: CircleAvatar(backgroundColor: companies.colorOfClient(id), radius: 6),
+                selectedColor: companies.colorOfClient(id).withValues(alpha: 0.3),
+                selected: _selectedCompanyIds.contains(id),
+                onSelected: (selected) => setState(() {
+                  if (selected) {
+                    _selectedCompanyIds.add(id);
+                  } else {
+                    _selectedCompanyIds.remove(id);
+                  }
+                }),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -421,19 +483,26 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
     );
   }
 
-  Widget _buildDaySection(BuildContext context, DateTime day, List<TimeEntryModel> entries, ProjectRepository projectRepo, TaskRepository taskRepo, SettingsState settingsState) {
+  Widget _buildDaySection(
+    BuildContext context,
+    DateTime day,
+    List<TimeEntryModel> entries,
+    ProjectRepository projectRepo,
+    TaskRepository taskRepo,
+    SettingsState settingsState,
+    CompanyDirectory companies,
+    List<RunningTimerModel> runningTimersInMonth,
+  ) {
     final settingsRepo = context.read<SettingsRepository>();
     final dayTotal = entries.fold(0, (sum, e) => sum + e.actualDurationSeconds);
     final isToday = _isToday(day);
 
     // Include running timer seconds for today
-    final timerState = context.read<TimerBloc>().state;
-    final dayStart = DateTime(day.year, day.month, day.day);
-    final dayEnd = addCalendarDays(dayStart, 1);
-    final runningDaySeconds = isToday ? _getRunningTimersInRange(timerState, dayStart, dayEnd).fold(0, (sum, t) => sum + t.elapsedSeconds) : 0;
+    final dayEnd = addCalendarDays(day, 1);
+    final runningTimers = isToday ? runningTimersInMonth.where((t) => !t.startTime.isBefore(day) && t.startTime.isBefore(dayEnd)) : const <RunningTimerModel>[];
+    final runningDaySeconds = runningTimers.fold(0, (sum, t) => sum + t.elapsedSeconds);
     final dayTotalWithRunning = dayTotal + runningDaySeconds;
-    final dayEarned =
-        Earnings.ofEntries(entries, projectRepo.getById) + (isToday ? Earnings.ofRunning(_getRunningTimersInRange(timerState, dayStart, dayEnd), projectRepo.getById) : 0.0);
+    final dayEarned = Earnings.ofEntries(entries, projectRepo.getById) + Earnings.ofRunning(runningTimers, projectRepo.getById);
 
     // Calculate daily deficit/surplus based on expected hours for this day
     final expectedDayHours = settingsRepo.getExpectedHoursForDate(day);
@@ -441,7 +510,10 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
     final dayDiff = workedDayHours - expectedDayHours; // positive = surplus, negative = deficit
     final hasDayExpectation = expectedDayHours > 0;
 
+    Widget entryTile(TimeEntryModel entry) => _buildEntryTile(context, entry, projectRepo.getById(entry.projectId), taskRepo.getById(entry.taskId), settingsState, companies);
+
     return Card(
+      key: ValueKey(day),
       margin: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -497,22 +569,57 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
           ),
 
           // Timeline bar
-          _buildTimelineBar(context, entries, projectRepo),
+          _buildTimelineBar(context, entries, projectRepo, companies),
 
           const Divider(height: 1),
 
           // Entries
-          ...entries.map((entry) {
-            final project = projectRepo.getById(entry.projectId);
-            final task = taskRepo.getById(entry.taskId);
-            return _buildEntryTile(context, entry, project, task, settingsState);
-          }),
+          if (_groupByCompany) ..._buildCompanyGroups(context, entries, runningTimers, companies, entryTile) else ...entries.map(entryTile),
         ],
       ),
     );
   }
 
-  Widget _buildTimelineBar(BuildContext context, List<TimeEntryModel> entries, ProjectRepository projectRepo) {
+  Iterable<Widget> _buildCompanyGroups(
+    BuildContext context,
+    List<TimeEntryModel> entries,
+    Iterable<RunningTimerModel> runningTimers,
+    CompanyDirectory companies,
+    Widget Function(TimeEntryModel) entryTile,
+  ) sync* {
+    final groups = <String?, List<TimeEntryModel>>{};
+    final seconds = <String?, int>{};
+    for (final entry in entries) {
+      final companyId = companies.mainClientOf(entry.projectId)?.id;
+      groups.putIfAbsent(companyId, () => []).add(entry);
+      seconds.update(companyId, (total) => total + entry.actualDurationSeconds, ifAbsent: () => entry.actualDurationSeconds);
+    }
+    for (final timer in runningTimers) {
+      final companyId = companies.mainClientOf(timer.projectId)?.id;
+      groups.putIfAbsent(companyId, () => []);
+      seconds.update(companyId, (total) => total + timer.elapsedSeconds, ifAbsent: () => timer.elapsedSeconds);
+    }
+    for (final group in groups.entries) {
+      final id = group.key;
+      final company = id == null ? null : companies.clientById(id);
+      final color = companies.colorOfClient(id);
+      yield Container(
+        color: color.withValues(alpha: 0.1),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          children: [
+            CompanyBar(color: color, height: 18),
+            const SizedBox(width: 8),
+            Expanded(child: Text(company?.name ?? tr('common.no_company'), overflow: TextOverflow.ellipsis)),
+            Text(TimeFormatter.formatDuration(seconds[id]!, showSeconds: false)),
+          ],
+        ),
+      );
+      yield* group.value.map(entryTile);
+    }
+  }
+
+  Widget _buildTimelineBar(BuildContext context, List<TimeEntryModel> entries, ProjectRepository projectRepo, CompanyDirectory companies) {
     final settingsRepo = context.read<SettingsRepository>();
 
     return Padding(
@@ -582,24 +689,23 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
                     // Entry segments
                     ...entries.map((entry) {
                       final project = projectRepo.getById(entry.projectId);
+                      final companyName = companies.mainClientOf(entry.projectId)?.name ?? tr('common.no_company');
                       final startMinutes = entry.startTime.hour * 60 + entry.startTime.minute;
                       final endMinutes = entry.endTime != null ? entry.endTime!.hour * 60 + entry.endTime!.minute : startMinutes + (entry.durationSeconds ~/ 60);
                       final left = (startMinutes / totalMinutes) * totalWidth;
                       final width = ((endMinutes - startMinutes) / totalMinutes) * totalWidth;
+                      final clippedLeft = left.clamp(0.0, totalWidth);
 
                       return Positioned(
-                        left: left.clamp(0, totalWidth),
-                        width: width.clamp(2, totalWidth - left.clamp(0, totalWidth)),
+                        left: clippedLeft,
+                        width: width.clamp(2.0, double.infinity).clamp(0.0, totalWidth - clippedLeft),
                         top: 2,
                         bottom: 2,
                         child: Tooltip(
                           message:
-                              '${project?.name ?? "?"} \u2014 ${DateFormat('HH:mm').format(entry.startTime)}-${entry.endTime != null ? DateFormat('HH:mm').format(entry.endTime!) : '...'}',
+                              '$companyName \u2014 ${project?.name ?? "?"} \u2014 ${DateFormat('HH:mm').format(entry.startTime)}-${entry.endTime != null ? DateFormat('HH:mm').format(entry.endTime!) : '...'}',
                           child: Container(
-                            decoration: BoxDecoration(
-                              color: project != null ? Color(project.colorValue) : Theme.of(context).colorScheme.primary,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
+                            decoration: BoxDecoration(color: companies.colorOfProject(entry.projectId), borderRadius: BorderRadius.circular(3)),
                           ),
                         ),
                       );
@@ -619,21 +725,21 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
     return day.year == now.year && day.month == now.month && day.day == now.day;
   }
 
-  Widget _buildEntryTile(BuildContext context, TimeEntryModel entry, ProjectModel? project, TaskModel? task, SettingsState settingsState) {
+  Widget _buildEntryTile(BuildContext context, TimeEntryModel entry, ProjectModel? project, TaskModel? task, SettingsState settingsState, CompanyDirectory companies) {
     final timeFormat = DateFormat('HH:mm');
     final startStr = timeFormat.format(entry.startTime);
     final endStr = entry.endTime != null ? timeFormat.format(entry.endTime!) : '...';
     final duration = TimeFormatter.formatDuration(entry.actualDurationSeconds, showSeconds: settingsState.showSeconds);
+    final companyColor = companies.colorOfProject(entry.projectId);
 
     return ListTile(
+      key: ValueKey(entry.id),
       dense: true,
-      leading: Container(
-        width: 4,
-        height: 32,
-        decoration: BoxDecoration(color: project != null ? Color(project.colorValue) : Theme.of(context).colorScheme.primary, borderRadius: BorderRadius.circular(2)),
-      ),
+      leading: CompanyBar(color: companyColor, height: 32),
       title: Row(
         children: [
+          ProjectDot(project: project),
+          const SizedBox(width: 4),
           Flexible(
             child: Text(
               project?.name ?? 'Unknown',
@@ -647,7 +753,14 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
           ),
         ],
       ),
-      subtitle: entry.notes.isNotEmpty ? Text(entry.notes, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
+      subtitle: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CompanyChip(client: companies.mainClientOf(entry.projectId), color: companyColor, dense: true),
+          if (entry.notes.isNotEmpty) Text(entry.notes, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ),
       trailing: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.55),
         child: Row(
@@ -783,6 +896,45 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
   }
 }
 
+List<DropdownMenuItem<ProjectModel>> _companyProjectItems(List<ProjectModel> projects, CompanyDirectory companies) {
+  final groups = <ClientModel?, List<ProjectModel>>{};
+  for (final project in projects) {
+    groups.putIfAbsent(companies.mainClientOf(project.id), () => []).add(project);
+  }
+  final sortedGroups = groups.entries.toList()..sort((a, b) => (a.key?.name ?? '').compareTo(b.key?.name ?? ''));
+  return [
+    for (final group in sortedGroups) ...[
+      DropdownMenuItem<ProjectModel>(
+        enabled: false,
+        child: Row(
+          children: [
+            CompanyBar(color: companies.colorOfClient(group.key?.id), height: 18),
+            const SizedBox(width: 8),
+            Expanded(child: Text(group.key?.name ?? tr('common.no_company'), overflow: TextOverflow.ellipsis)),
+          ],
+        ),
+      ),
+      for (final project in group.value)
+        DropdownMenuItem<ProjectModel>(
+          value: project,
+          child: Row(
+            children: [
+              CompanyBar(color: companies.colorOfProject(project.id), height: 24),
+              const SizedBox(width: 6),
+              ProjectDot(project: project),
+              const SizedBox(width: 4),
+              Expanded(child: Text(project.name, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 4),
+              Flexible(
+                child: CompanyChip(client: group.key, color: companies.colorOfProject(project.id), dense: true),
+              ),
+            ],
+          ),
+        ),
+    ],
+  ];
+}
+
 // ---- Add Manual Entry Dialog ----
 
 class _AddManualEntryDialog extends StatefulWidget {
@@ -883,22 +1035,7 @@ class _AddManualEntryDialogState extends State<_AddManualEntryDialog> {
               decoration: InputDecoration(labelText: tr('time_tracking.select_project'), prefixIcon: const Icon(Icons.folder_outlined)),
               isExpanded: true,
               initialValue: _selectedProject,
-              items: widget.projects.map((project) {
-                return DropdownMenuItem(
-                  value: project,
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(color: Color(project.colorValue), shape: BoxShape.circle),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(project.name, overflow: TextOverflow.ellipsis)),
-                    ],
-                  ),
-                );
-              }).toList(),
+              items: _companyProjectItems(widget.projects, watchCompanies(context)),
               onChanged: (project) {
                 setState(() => _selectedProject = project);
                 if (project != null) _loadTasks(project.id);
@@ -1047,10 +1184,7 @@ class _AddManualEntryDialogState extends State<_AddManualEntryDialog> {
                   // Check overlap inside dialog
                   if (!widget.allowOverlap) {
                     final timeEntryRepo = context.read<TimeEntryRepository>();
-                    final existingEntries = timeEntryRepo.getByDateRange(
-                      DateTime(start.year, start.month, start.day),
-                      addCalendarDays(start, 1),
-                    );
+                    final existingEntries = timeEntryRepo.getByDateRange(DateTime(start.year, start.month, start.day), addCalendarDays(start, 1));
                     final hasOverlap = existingEntries.any((existing) {
                       if (existing.endTime == null) return false;
                       // Truncate to minute precision — timer-created entries may have seconds
@@ -1209,22 +1343,7 @@ class _EditEntryDialogState extends State<_EditEntryDialog> {
               decoration: InputDecoration(labelText: tr('time_tracking.select_project'), prefixIcon: const Icon(Icons.folder_outlined)),
               isExpanded: true,
               initialValue: _selectedProject,
-              items: widget.projects.map((project) {
-                return DropdownMenuItem(
-                  value: project,
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(color: Color(project.colorValue), shape: BoxShape.circle),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(project.name, overflow: TextOverflow.ellipsis)),
-                    ],
-                  ),
-                );
-              }).toList(),
+              items: _companyProjectItems(widget.projects, watchCompanies(context)),
               onChanged: (project) {
                 setState(() => _selectedProject = project);
                 if (project != null) _loadTasks(project.id);
@@ -1369,10 +1488,7 @@ class _EditEntryDialogState extends State<_EditEntryDialog> {
                   // Check overlap inside dialog
                   if (!widget.allowOverlap) {
                     final timeEntryRepo = context.read<TimeEntryRepository>();
-                    final existingEntries = timeEntryRepo.getByDateRange(
-                      DateTime(start.year, start.month, start.day),
-                      addCalendarDays(start, 1),
-                    );
+                    final existingEntries = timeEntryRepo.getByDateRange(DateTime(start.year, start.month, start.day), addCalendarDays(start, 1));
                     final hasOverlap = existingEntries.any((existing) {
                       if (existing.id == widget.entry.id) return false;
                       if (existing.endTime == null) return false;

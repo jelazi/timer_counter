@@ -125,6 +125,8 @@
     },
     "statistics": {
         "title": "Statistics",
+        "company_filter": "Company filter",
+        "hours_by_company": "Hours by company",
         "worked_hours": "Worked Hours",
         "revenue": "Revenue",
         "overtime": "Overtime",
@@ -273,6 +275,7 @@
         "undo": "Undo",
         "redo": "Redo",
         "clear": "Clear",
+        "no_company": "No company",
         "open": "Open"
     },
     "tray": {
@@ -311,6 +314,9 @@
         "end": "End",
         "no_entries": "No time entries for this day",
         "no_entries_month": "No time entries for this month",
+        "no_entries_company_filter": "No entries for the selected companies",
+        "company_filter": "Company filter",
+        "group_by_company": "Group by company",
         "total": "Total",
         "manual_entry_saved": "Manual time entry saved",
         "entry_updated": "Time entry updated",
@@ -628,7 +634,9 @@
         "delete": "Delete client",
         "delete_confirm": "Delete {name}? Its links to projects are removed as well.",
         "delete_has_invoices": "This client has invoices, so it cannot be deleted. Archive it instead.",
-        "search": "Search clients"
+        "search": "Search clients",
+        "color": "Client colour",
+        "color_hint": "The colour tells whose work it is; the client's projects take it over."
     },
     "supplier_profile": {
         "title": "My supplier profile",

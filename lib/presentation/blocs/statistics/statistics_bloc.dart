@@ -12,6 +12,8 @@ class StatisticsBloc extends Bloc<StatisticsEvent, StatisticsState> {
   final ProjectRepository _projectRepository;
   final SettingsRepository _settingsRepository;
   List<String> _filteredProjectIds = [];
+  Set<String?> _filteredCompanyIds = const {};
+  Set<String>? _companyProjectIds;
 
   StatisticsBloc({required TimeEntryRepository timeEntryRepository, required ProjectRepository projectRepository, required SettingsRepository settingsRepository})
     : _timeEntryRepository = timeEntryRepository,
@@ -21,6 +23,7 @@ class StatisticsBloc extends Bloc<StatisticsEvent, StatisticsState> {
     on<LoadStatistics>(_onLoadStatistics);
     on<ChangeStatisticsRange>(_onChangeRange);
     on<FilterStatisticsProjects>(_onFilterProjects);
+    on<FilterStatisticsCompanies>(_onFilterCompanies);
     _filteredProjectIds = _settingsRepository.getPdfReportProjectIds();
   }
 
@@ -72,9 +75,9 @@ class StatisticsBloc extends Bloc<StatisticsEvent, StatisticsState> {
     var entries = _timeEntryRepository.getByDateRange(startDate, endDate);
     final projects = _projectRepository.getAll();
 
-    // Apply project filter
-    if (_filteredProjectIds.isNotEmpty) {
-      entries = entries.where((e) => _filteredProjectIds.contains(e.projectId)).toList();
+    final companyProjectIds = _companyProjectIds;
+    if (_filteredProjectIds.isNotEmpty || companyProjectIds != null) {
+      entries = entries.where((e) => (_filteredProjectIds.isEmpty || _filteredProjectIds.contains(e.projectId)) && (companyProjectIds?.contains(e.projectId) ?? true)).toList();
     }
 
     int totalSeconds = 0;
@@ -154,6 +157,8 @@ class StatisticsBloc extends Bloc<StatisticsEvent, StatisticsState> {
         projectStatistics: projectStatistics,
         dailyStatistics: dailyStatistics,
         filteredProjectIds: _filteredProjectIds,
+        filteredCompanyIds: _filteredCompanyIds,
+        companyProjectIds: companyProjectIds,
       ),
     );
   }
@@ -161,8 +166,18 @@ class StatisticsBloc extends Bloc<StatisticsEvent, StatisticsState> {
   void _onFilterProjects(FilterStatisticsProjects event, Emitter<StatisticsState> emit) {
     _filteredProjectIds = event.projectIds;
     _settingsRepository.setPdfReportProjectIds(event.projectIds);
-    if (state is StatisticsLoaded) {
-      final loaded = state as StatisticsLoaded;
+    _reloadCurrentRange(emit);
+  }
+
+  void _onFilterCompanies(FilterStatisticsCompanies event, Emitter<StatisticsState> emit) {
+    _filteredCompanyIds = event.companyIds;
+    _companyProjectIds = event.companyIds.isEmpty ? null : event.matchingProjectIds;
+    _reloadCurrentRange(emit);
+  }
+
+  void _reloadCurrentRange(Emitter<StatisticsState> emit) {
+    final loaded = state;
+    if (loaded is StatisticsLoaded) {
       _loadStats(loaded.startDate, loaded.endDate, loaded.range, emit);
     }
   }

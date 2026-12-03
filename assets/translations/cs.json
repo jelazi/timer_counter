@@ -125,6 +125,8 @@
     },
     "statistics": {
         "title": "Statistiky",
+        "company_filter": "Filtr podle firmy",
+        "hours_by_company": "Hodiny podle firem",
         "worked_hours": "Odpracované hodiny",
         "revenue": "Příjmy",
         "overtime": "Přesčas",
@@ -273,6 +275,7 @@
         "undo": "Zpět",
         "redo": "Znovu",
         "clear": "Vymazat",
+        "no_company": "Bez firmy",
         "open": "Otevřít"
     },
     "tray": {
@@ -311,6 +314,9 @@
         "end": "Konec",
         "no_entries": "Žádné záznamy pro tento den",
         "no_entries_month": "Žádné záznamy pro tento měsíc",
+        "no_entries_company_filter": "Žádné záznamy pro vybrané firmy",
+        "company_filter": "Filtr podle firmy",
+        "group_by_company": "Seskupit podle firmy",
         "total": "Celkem",
         "manual_entry_saved": "Ruční záznam uložen",
         "entry_updated": "Záznam aktualizován",
@@ -628,7 +634,9 @@
         "delete": "Smazat firmu",
         "delete_confirm": "Smazat firmu {name}? Odpojí se i od projektů.",
         "delete_has_invoices": "Firma má vystavené faktury, takže ji nejde smazat. Můžeš ji archivovat.",
-        "search": "Hledat firmu"
+        "search": "Hledat firmu",
+        "color": "Barva firmy",
+        "color_hint": "Podle barvy firmy poznáš, komu práce patří. Projekty firmy ji přebírají."
     },
     "supplier_profile": {
         "title": "Můj profil dodavatele",

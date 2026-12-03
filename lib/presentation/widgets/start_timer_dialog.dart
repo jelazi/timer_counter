@@ -6,6 +6,7 @@ import '../../data/models/project_model.dart';
 import '../../data/models/task_model.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/task_repository.dart';
+import 'company_marks.dart';
 
 class StartTimerDialog extends StatefulWidget {
   final List<ProjectModel> projects;
@@ -71,6 +72,7 @@ class _StartTimerDialogState extends State<StartTimerDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final companies = watchCompanies(context);
     return AlertDialog(
       title: Text(tr('time_tracking.start_timer')),
       content: SizedBox(
@@ -84,22 +86,13 @@ class _StartTimerDialogState extends State<StartTimerDialog> {
               decoration: InputDecoration(labelText: tr('time_tracking.select_project'), prefixIcon: const Icon(Icons.folder_outlined)),
               isExpanded: true,
               initialValue: _selectedProject,
-              items: widget.projects.map((project) {
-                return DropdownMenuItem(
-                  value: project,
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(color: Color(project.colorValue), shape: BoxShape.circle),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(child: Text(project.name, overflow: TextOverflow.ellipsis)),
-                    ],
+              items: [
+                for (final project in sortProjectsByCompany(widget.projects, companies))
+                  DropdownMenuItem(
+                    value: project,
+                    child: ProjectWithCompanyLabel(project: project, companies: companies),
                   ),
-                );
-              }).toList(),
+              ],
               onChanged: (project) {
                 setState(() => _selectedProject = project);
                 if (project != null) {
