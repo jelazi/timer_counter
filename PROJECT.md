@@ -2,9 +2,9 @@
 name: Timer Counter
 description: Time tracking app for desktop and mobile with projects, statistics, PDF reports, invoices and PocketBase sync.
 status: active
-progress: 80
+progress: 90
 tags: [flutter, bloc, hive, pocketbase, desktop, macos]
-next: "Import the clients schema addon (color_value) on the server and check company colours in the app; then phase 2 of docs/company-billing-spec.md (company/project monthly targets)."
+next: "Owner check on the Mac: coloured menu bar/tray with a running timer, Dock toggle, invoice previews and archiving old invoices; then Windows and iPhone builds and the version bump."
 agent: claude
 ---
 

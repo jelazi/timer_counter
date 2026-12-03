@@ -11,6 +11,7 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
   /// Pomodoro notifications: shown silently (the app plays its own sounds) and,
   /// when tapped while a phase waits, reported back instead of raising the window.
   private var pomodoroChannel: FlutterMethodChannel?
+  private var hideDockIcon = false
 
   /// Maps category identifier → reminder type string for "mute today" callback.
   private let categoryToType: [String: String] = [
@@ -73,10 +74,11 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
       }
     } else {
       // Default tap — bring app to front
-      NSApp.setActivationPolicy(.regular)
-      NSApp.activate(ignoringOtherApps: true)
-      if let window = mainFlutterWindow {
-        window.makeKeyAndOrderFront(nil)
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        if !self.hideDockIcon { NSApp.setActivationPolicy(.regular) }
+        NSApp.activate(ignoringOtherApps: true)
+        self.mainFlutterWindow?.makeKeyAndOrderFront(nil)
       }
     }
     completionHandler()
@@ -106,6 +108,8 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
 
   /// The tray icon as the system_tray plugin set it, kept while the title carries it in the middle.
   private var trayIcon: NSImage?
+  private weak var trayMenuDelegate: AnyObject?
+  private var trayMenuColors: [String: NSNumber] = [:]
 
   /// The system_tray plugin keeps its status item private, so the button is found in the status bar window.
   private func trayButton() -> NSStatusBarButton? {
@@ -123,29 +127,75 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     return nil
   }
 
-  /// `leading` (the pomodoro) goes before the tray icon, `trailing` (the timer) after it.
-  private func setTrayTitle(leading: String, trailing: String) -> Bool {
+  private func setTrayTitle(leading: String, trailing: String, trailingColor: UInt32?, coloredText: String) -> Bool {
     guard let button = trayButton() else { return false }
-    if trayIcon == nil { trayIcon = button.image }
-    guard !leading.isEmpty, let icon = trayIcon else {
-      if let icon = trayIcon {
-        button.image = icon
-        button.imagePosition = .imageLeft
-      }
-      button.title = [leading, trailing].filter { !$0.isEmpty }.joined(separator: " ")
-      return true
-    }
+    if trayIcon == nil, let icon = button.image { trayIcon = icon }
     let font = button.font ?? NSFont.menuBarFont(ofSize: 0)
+    let color = trailingColor.map { readableCompanyColor($0) }
+    let icon = trayIcon
     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-    let title = NSMutableAttributedString(string: leading + " ", attributes: attributes)
-    let attachment = NSTextAttachment()
-    attachment.image = icon
-    attachment.bounds = CGRect(x: 0, y: ((font.capHeight - icon.size.height) / 2).rounded(), width: icon.size.width, height: icon.size.height)
-    title.append(NSAttributedString(attachment: attachment))
-    if !trailing.isEmpty { title.append(NSAttributedString(string: " " + trailing, attributes: attributes)) }
-    button.image = nil
+    let taskAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color ?? NSColor.labelColor]
+    let title = NSMutableAttributedString(string: leading, attributes: attributes)
+    if !leading.isEmpty, let icon = icon {
+      title.append(NSAttributedString(string: " ", attributes: attributes))
+      let attachment = NSTextAttachment()
+      attachment.image = icon
+      attachment.bounds = CGRect(x: 0, y: ((font.capHeight - icon.size.height) / 2).rounded(), width: icon.size.width, height: icon.size.height)
+      title.append(NSAttributedString(attachment: attachment))
+      button.image = nil
+    } else {
+      button.image = icon
+      button.imagePosition = .imageLeft
+    }
+    if !trailing.isEmpty {
+      if title.length > 0 { title.append(NSAttributedString(string: " ", attributes: attributes)) }
+      if !coloredText.isEmpty, trailing.hasPrefix(coloredText) {
+        title.append(NSAttributedString(string: coloredText, attributes: taskAttributes))
+        title.append(NSAttributedString(string: String(trailing.dropFirst(coloredText.count)), attributes: attributes))
+      } else {
+        title.append(NSAttributedString(string: trailing, attributes: attributes))
+      }
+    }
     button.attributedTitle = title
     return true
+  }
+
+  private func readableCompanyColor(_ argb: UInt32) -> NSColor {
+    let company = NSColor(
+      srgbRed: CGFloat((argb >> 16) & 255) / 255,
+      green: CGFloat((argb >> 8) & 255) / 255,
+      blue: CGFloat(argb & 255) / 255,
+      alpha: 1
+    )
+    return NSColor(name: nil) { appearance in
+      let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      let background: CGFloat = dark ? 0.015 : 0.90
+      let label = dark ? NSColor.white : NSColor.black
+      func linear(_ channel: CGFloat) -> CGFloat {
+        channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+      }
+      for step in 0...10 {
+        guard let color = company.blended(withFraction: CGFloat(step) / 10, of: label)?.usingColorSpace(.sRGB) else { continue }
+        let luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+        if (max(luminance, background) + 0.05) / (min(luminance, background) + 0.05) >= 4.5 { return color }
+      }
+      return label
+    }
+  }
+
+  @objc private func colorTrayMenu(_ notification: Notification) {
+    guard let menu = notification.object as? NSMenu,
+          let delegate = trayMenuDelegate, menu.delegate === delegate else { return }
+    func apply(_ menu: NSMenu, prefix: String) {
+      for (index, item) in menu.items.enumerated() {
+        let path = "\(prefix)\(index)"
+        if let argb = trayMenuColors["\(path):\(item.title)"] {
+          item.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: readableCompanyColor(argb.uint32Value)])
+        }
+        if let submenu = item.submenu { apply(submenu, prefix: path + "/") }
+      }
+    }
+    apply(menu, prefix: "")
   }
 
   // MARK: - Application lifecycle
@@ -159,13 +209,18 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     // Dock hide/show channel
     let dockChannel = FlutterMethodChannel(name: "com.timer_counter/dock", binaryMessenger: controller.engine.binaryMessenger)
 
-    dockChannel.setMethodCallHandler { (call: FlutterMethodCall, result: @escaping FlutterResult) in
+    dockChannel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
       switch call.method {
+      case "setHideDockIcon":
+        let hide = call.arguments as? Bool ?? false
+        self?.hideDockIcon = hide
+        NSApp.setActivationPolicy(hide ? .accessory : .regular)
+        result(nil)
       case "hideFromDock":
         NSApp.setActivationPolicy(.accessory)
         result(nil)
       case "showInDock":
-        NSApp.setActivationPolicy(.regular)
+        if self?.hideDockIcon != true { NSApp.setActivationPolicy(.regular) }
         DispatchQueue.main.async {
           NSApp.activate(ignoringOtherApps: true)
         }
@@ -175,13 +230,25 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
       }
     }
 
+    NotificationCenter.default.addObserver(self, selector: #selector(colorTrayMenu(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
     let trayChannel = FlutterMethodChannel(name: "com.timer_counter/tray", binaryMessenger: controller.engine.binaryMessenger)
     trayChannel.setMethodCallHandler { [weak self] (call: FlutterMethodCall, result: @escaping FlutterResult) in
-      guard call.method == "setTitle", let args = call.arguments as? [String: Any] else {
+      switch call.method {
+      case "setTitle":
+        let args = call.arguments as? [String: Any] ?? [:]
+        result(self?.setTrayTitle(
+          leading: args["leading"] as? String ?? "",
+          trailing: args["trailing"] as? String ?? "",
+          trailingColor: (args["trailingColor"] as? NSNumber)?.uint32Value,
+          coloredText: args["coloredText"] as? String ?? ""
+        ) ?? false)
+      case "setMenuColors":
+        if self?.trayMenuDelegate == nil { self?.trayMenuDelegate = self?.trayButton()?.target }
+        self?.trayMenuColors = call.arguments as? [String: NSNumber] ?? [:]
+        result(nil)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      result(self?.setTrayTitle(leading: args["leading"] as? String ?? "", trailing: args["trailing"] as? String ?? "") ?? false)
     }
 
     let pomodoro = FlutterMethodChannel(name: "com.timer_counter/pomodoro", binaryMessenger: controller.engine.binaryMessenger)

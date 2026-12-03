@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -54,6 +56,16 @@ class TrayDisplaySettingsSection extends StatelessWidget {
               group(tr('tray.title_header'), title),
               const Divider(height: 1),
               group(tr('tray.menu_header'), menu),
+              if (Platform.isMacOS) ...[
+                const Divider(height: 1),
+                AppSwitchTile(
+                  key: const ValueKey('tray.hide_dock_icon'),
+                  title: Text(tr('tray.hide_dock_icon')),
+                  subtitle: Text(tr('tray.hide_dock_icon_hint')),
+                  value: d.hideDockIcon,
+                  onChanged: (v) => update(d.copyWith(hideDockIcon: v)),
+                ),
+              ],
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: Text(

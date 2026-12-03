@@ -16,6 +16,7 @@ class TrayDisplaySettings extends Equatable {
   final bool menuRunningTimers;
   final bool menuRecentTasks;
   final bool menuStartTimer;
+  final bool hideDockIcon;
 
   const TrayDisplaySettings({
     this.titlePomodoroIcon = true,
@@ -29,6 +30,7 @@ class TrayDisplaySettings extends Equatable {
     this.menuRunningTimers = true,
     this.menuRecentTasks = true,
     this.menuStartTimer = true,
+    this.hideDockIcon = false,
   });
 
   TrayDisplaySettings copyWith({
@@ -43,6 +45,7 @@ class TrayDisplaySettings extends Equatable {
     bool? menuRunningTimers,
     bool? menuRecentTasks,
     bool? menuStartTimer,
+    bool? hideDockIcon,
   }) {
     return TrayDisplaySettings(
       titlePomodoroIcon: titlePomodoroIcon ?? this.titlePomodoroIcon,
@@ -56,6 +59,7 @@ class TrayDisplaySettings extends Equatable {
       menuRunningTimers: menuRunningTimers ?? this.menuRunningTimers,
       menuRecentTasks: menuRecentTasks ?? this.menuRecentTasks,
       menuStartTimer: menuStartTimer ?? this.menuStartTimer,
+      hideDockIcon: hideDockIcon ?? this.hideDockIcon,
     );
   }
 
@@ -71,6 +75,7 @@ class TrayDisplaySettings extends Equatable {
     'menuRunningTimers': menuRunningTimers,
     'menuRecentTasks': menuRecentTasks,
     'menuStartTimer': menuStartTimer,
+    'hideDockIcon': hideDockIcon,
   };
 
   factory TrayDisplaySettings.fromJson(Map<String, dynamic> json) {
@@ -88,6 +93,7 @@ class TrayDisplaySettings extends Equatable {
       menuRunningTimers: b('menuRunningTimers', d.menuRunningTimers),
       menuRecentTasks: b('menuRecentTasks', d.menuRecentTasks),
       menuStartTimer: b('menuStartTimer', d.menuStartTimer),
+      hideDockIcon: b('hideDockIcon', d.hideDockIcon),
     );
   }
 
@@ -104,5 +110,6 @@ class TrayDisplaySettings extends Equatable {
     menuRunningTimers,
     menuRecentTasks,
     menuStartTimer,
+    hideDockIcon,
   ];
 }

@@ -46,6 +46,10 @@ class ClientModel extends Equatable {
   @HiveField(11)
   final int? colorValue;
 
+  /// Report templates preselected as attachments when invoicing this company.
+  @HiveField(12)
+  final List<String> defaultTemplateIds;
+
   const ClientModel({
     required this.id,
     required this.name,
@@ -59,6 +63,7 @@ class ClientModel extends Equatable {
     this.isArchived = false,
     required this.createdAt,
     this.colorValue,
+    this.defaultTemplateIds = const [],
   });
 
   /// The client as an invoice party, the shape the PDF invoice prints.
@@ -77,6 +82,7 @@ class ClientModel extends Equatable {
     bool? isArchived,
     DateTime? createdAt,
     int? colorValue,
+    List<String>? defaultTemplateIds,
   }) {
     return ClientModel(
       id: id ?? this.id,
@@ -91,6 +97,7 @@ class ClientModel extends Equatable {
       isArchived: isArchived ?? this.isArchived,
       createdAt: createdAt ?? this.createdAt,
       colorValue: colorValue ?? this.colorValue,
+      defaultTemplateIds: defaultTemplateIds ?? this.defaultTemplateIds,
     );
   }
 
@@ -107,6 +114,7 @@ class ClientModel extends Equatable {
     'isArchived': isArchived,
     'createdAt': createdAt.toIso8601String(),
     if (colorValue != null) 'colorValue': colorValue,
+    'defaultTemplateIds': defaultTemplateIds,
   };
 
   factory ClientModel.fromJson(Map<String, dynamic> json) => ClientModel(
@@ -122,8 +130,9 @@ class ClientModel extends Equatable {
     isArchived: parseBool(json['isArchived']),
     createdAt: parseDate(json['createdAt']),
     colorValue: json['colorValue'] == null ? null : parseInt(json['colorValue']),
+    defaultTemplateIds: parseStringList(json['defaultTemplateIds']),
   );
 
   @override
-  List<Object?> get props => [id, name, addressLine1, addressLine2, ico, dic, email, phone, notes, isArchived, createdAt, colorValue];
+  List<Object?> get props => [id, name, addressLine1, addressLine2, ico, dic, email, phone, notes, isArchived, createdAt, colorValue, defaultTemplateIds];
 }

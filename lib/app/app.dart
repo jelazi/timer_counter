@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -6,10 +7,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:provider/provider.dart';
 
 import '../core/services/backup_service.dart';
+import '../core/services/invoice_archive_service.dart';
 import '../core/services/daily_snapshot_service.dart';
 import '../core/services/deletion_journal_service.dart';
+import '../core/services/dock_service.dart';
+import '../core/services/pdf_report_service.dart';
 import '../core/services/pocketbase_sync_service.dart';
 import '../core/services/pomodoro_alerts.dart';
+import '../core/services/report_generator.dart';
 import '../core/services/snapshot_diff_service.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/desktop_theme.dart';
@@ -20,19 +25,24 @@ import '../data/models/pomodoro_session.dart';
 import '../data/models/project_model.dart';
 import '../data/repositories/category_repository.dart';
 import '../data/repositories/client_repository.dart';
+import '../data/repositories/invoice_version_repository.dart';
 import '../data/repositories/monthly_hours_target_repository.dart';
 import '../data/repositories/pomodoro_repository.dart';
 import '../data/repositories/project_client_repository.dart';
 import '../data/repositories/project_repository.dart';
+import '../data/repositories/report_template_repository.dart';
 import '../data/repositories/running_timer_repository.dart';
 import '../data/repositories/settings_repository.dart';
 import '../data/repositories/standalone_invoice_repository.dart';
 import '../data/repositories/task_repository.dart';
 import '../data/repositories/time_entry_repository.dart';
+import '../presentation/blocs/billing/billing_bloc.dart';
+import '../presentation/blocs/billing/billing_event.dart';
 import '../presentation/blocs/category/category_bloc.dart';
 import '../presentation/blocs/category/category_event.dart';
 import '../presentation/blocs/client/client_bloc.dart';
 import '../presentation/blocs/client/client_event.dart';
+import '../presentation/blocs/client/client_state.dart';
 import '../presentation/blocs/pomodoro/pomodoro_bloc.dart';
 import '../presentation/blocs/pomodoro/pomodoro_event.dart';
 import '../presentation/blocs/pomodoro/pomodoro_state.dart';
@@ -68,6 +78,8 @@ class TymeApp extends StatelessWidget {
   final ClientRepository clientRepository;
   final ProjectClientRepository projectClientRepository;
   final PomodoroRepository pomodoroRepository;
+  final InvoiceVersionRepository invoiceVersionRepository;
+  final ReportTemplateRepository reportTemplateRepository;
   final PomodoroAlerts? pomodoroAlerts;
   final SystemTrayService? systemTrayService;
   final PocketBaseSyncService? pocketBaseSyncService;
@@ -89,6 +101,8 @@ class TymeApp extends StatelessWidget {
     required this.clientRepository,
     required this.projectClientRepository,
     required this.pomodoroRepository,
+    required this.invoiceVersionRepository,
+    required this.reportTemplateRepository,
     this.pomodoroAlerts,
     required this.backupService,
     required this.snapshotService,
@@ -97,6 +111,21 @@ class TymeApp extends StatelessWidget {
     this.systemTrayService,
     this.pocketBaseSyncService,
   });
+
+  InvoiceArchiveService _buildArchiveService() {
+    final pdf = PdfReportService(timeEntryRepo: timeEntryRepository, projectRepo: projectRepository, taskRepo: taskRepository);
+    return InvoiceArchiveService(
+      invoices: standaloneInvoiceRepository,
+      versions: invoiceVersionRepository,
+      templates: reportTemplateRepository,
+      clients: clientRepository,
+      generator: ReportGenerator(pdf: pdf, entriesBetween: timeEntryRepository.getByDateRange, projectOf: projectRepository.getById, taskOf: taskRepository.getById),
+      renderInvoicePdf: pdf.generateStandaloneInvoicePdf,
+      invoiceFilenamePattern: settingsRepository.getInvoiceInvoiceFilename,
+      archiveRoot: () async => settingsRepository.getInvoiceArchiveRoot().isNotEmpty ? settingsRepository.getInvoiceArchiveRoot() : defaultInvoiceArchiveRoot(),
+      sync: () => pocketBaseSyncService,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +142,9 @@ class TymeApp extends StatelessWidget {
         Provider<ClientRepository>.value(value: clientRepository),
         Provider<ProjectClientRepository>.value(value: projectClientRepository),
         Provider<PomodoroRepository>.value(value: pomodoroRepository),
+        Provider<InvoiceVersionRepository>.value(value: invoiceVersionRepository),
+        Provider<ReportTemplateRepository>.value(value: reportTemplateRepository),
+        Provider<InvoiceArchiveService>(create: (_) => _buildArchiveService()),
         if (systemTrayService != null) Provider<SystemTrayService>.value(value: systemTrayService!),
         Provider<PocketBaseSyncService?>.value(value: pocketBaseSyncService),
         Provider<BackupService>.value(value: backupService),
@@ -152,6 +184,15 @@ class TymeApp extends StatelessWidget {
           BlocProvider<SettingsBloc>(create: (context) => SettingsBloc(settingsRepository: settingsRepository)..add(LoadSettings())),
           BlocProvider<StandaloneInvoiceBloc>(
             create: (context) => StandaloneInvoiceBloc(repository: standaloneInvoiceRepository, syncService: pocketBaseSyncService)..add(const LoadStandaloneInvoices()),
+          ),
+          BlocProvider<BillingBloc>(
+            create: (context) => BillingBloc(
+              archive: context.read<InvoiceArchiveService>(),
+              invoices: standaloneInvoiceRepository,
+              versions: invoiceVersionRepository,
+              templates: reportTemplateRepository,
+              syncService: pocketBaseSyncService,
+            )..add(const LoadBilling()),
           ),
           BlocProvider<ClientBloc>(
             create: (context) => ClientBloc(
@@ -278,9 +319,18 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
             listeners: [
               BlocListener<TimerBloc, TimerState>(listener: (context, _) => _updateSystemTray(context)),
               BlocListener<PomodoroBloc, PomodoroState>(listener: (context, _) => _updateSystemTray(context)),
+              if (widget.systemTrayService != null && !PlatformUtils.isWeb && Platform.isMacOS)
+                BlocListener<ClientBloc, ClientState>(
+                  listenWhen: (_, current) => current is ClientLoaded,
+                  listener: (context, _) => _updateSystemTray(context),
+                ),
               BlocListener<SettingsBloc, SettingsState>(
                 listenWhen: (previous, current) => previous.trayDisplay != current.trayDisplay,
                 listener: (context, _) => _updateSystemTray(context),
+              ),
+              BlocListener<SettingsBloc, SettingsState>(
+                listenWhen: (previous, current) => previous.trayDisplay.hideDockIcon != current.trayDisplay.hideDockIcon,
+                listener: (_, state) => DockService.setHideDockIcon(state.trayDisplay.hideDockIcon),
               ),
             ],
             child: AuthGate(syncService: widget.pocketBaseSyncService),
@@ -314,6 +364,7 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
         id: p.id,
         name: labelOf(p),
         tasks: tasks.map((t) => TrayTaskInfo(id: t.id, name: t.name)).toList(),
+        companyColor: companies.colorOfProject(p.id),
       );
     }).toList();
 
@@ -329,6 +380,7 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
               projectName: labelOf(project),
               taskName: task?.name ?? 'Unknown',
               elapsed: TimeFormatter.formatDuration(t.elapsedSeconds, showSeconds: false),
+              companyColor: companies.colorOfProject(t.projectId),
             );
           }).toList();
     final first = runningTimerInfos.isEmpty ? null : runningTimerInfos.first;
@@ -368,6 +420,8 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
       TrayTitle.build(display: display, timersLoaded: timersLoaded, pomodoro: pomodoroInfo, taskName: first?.taskName, elapsed: first?.elapsed, todayTotal: totalFormatted),
       pomodoroPart: titleParts.pomodoroPart,
       timerPart: titleParts.timerPart,
+      trailingColor: first?.companyColor,
+      coloredText: display.titleTaskName ? first?.taskName ?? '' : '',
     );
 
     final recentTaskInfos = <TrayRecentTaskInfo>[];
@@ -375,7 +429,7 @@ class _AppWithThemeState extends State<_AppWithTheme> with WidgetsBindingObserve
       final p = projectRepo.getById(pair['projectId'] ?? '');
       final t = taskRepo.getById(pair['taskId'] ?? '');
       if (p != null && t != null && !p.isArchived) {
-        recentTaskInfos.add(TrayRecentTaskInfo(projectId: p.id, taskId: t.id, projectName: labelOf(p), taskName: t.name, projectColor: p.colorValue));
+        recentTaskInfos.add(TrayRecentTaskInfo(projectId: p.id, taskId: t.id, projectName: labelOf(p), taskName: t.name, companyColor: companies.colorOfProject(p.id)));
       }
     }
 

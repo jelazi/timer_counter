@@ -5,6 +5,16 @@ import '../../core/utils/json_utils.dart';
 
 part 'standalone_invoice_model.g.dart';
 
+/// Lifecycle of an invoice: a draft is freely editable and has no number; an issued one is archived in versions;
+/// a cancelled one stays listed with its versions and keeps its number.
+enum InvoiceStatus {
+  draft,
+  issued,
+  cancelled;
+
+  static InvoiceStatus parse(Object? value) => values.firstWhere((s) => s.name == value, orElse: () => issued);
+}
+
 /// A single line item on a standalone invoice.
 @HiveType(typeId: 7)
 class InvoiceLineItem extends Equatable {
@@ -123,6 +133,24 @@ class StandaloneInvoiceModel extends Equatable {
   @HiveField(20)
   final String? clientId;
 
+  /// [InvoiceStatus.name]. Invoices from before statuses existed were all issued.
+  @HiveField(21)
+  final String statusName;
+
+  @HiveField(22)
+  final DateTime? periodStart;
+
+  @HiveField(23)
+  final DateTime? periodEnd;
+
+  /// Report templates rendered as attachments of every new version.
+  @HiveField(24)
+  final List<String> attachmentTemplateIds;
+
+  /// Number of the latest archived version; 0 until the invoice is first issued.
+  @HiveField(25)
+  final int currentVersion;
+
   const StandaloneInvoiceModel({
     required this.id,
     required this.invoiceNumber,
@@ -145,7 +173,17 @@ class StandaloneInvoiceModel extends Equatable {
     this.invoiceType = 'standalone',
     this.sourceProjectIds = const [],
     this.clientId,
+    this.statusName = 'issued',
+    this.periodStart,
+    this.periodEnd,
+    this.attachmentTemplateIds = const [],
+    this.currentVersion = 0,
   });
+
+  InvoiceStatus get status => InvoiceStatus.parse(statusName);
+  bool get isDraft => status == InvoiceStatus.draft;
+  bool get isIssued => status == InvoiceStatus.issued;
+  bool get isCancelled => status == InvoiceStatus.cancelled;
 
   bool get isTimeBased => invoiceType == 'time_based';
   bool get isStandalone => invoiceType == 'standalone';
@@ -181,6 +219,11 @@ class StandaloneInvoiceModel extends Equatable {
     String? invoiceType,
     List<String>? sourceProjectIds,
     String? clientId,
+    InvoiceStatus? status,
+    DateTime? periodStart,
+    DateTime? periodEnd,
+    List<String>? attachmentTemplateIds,
+    int? currentVersion,
   }) => StandaloneInvoiceModel(
     id: id ?? this.id,
     invoiceNumber: invoiceNumber ?? this.invoiceNumber,
@@ -203,6 +246,11 @@ class StandaloneInvoiceModel extends Equatable {
     invoiceType: invoiceType ?? this.invoiceType,
     sourceProjectIds: sourceProjectIds ?? this.sourceProjectIds,
     clientId: clientId ?? this.clientId,
+    statusName: status?.name ?? statusName,
+    periodStart: periodStart ?? this.periodStart,
+    periodEnd: periodEnd ?? this.periodEnd,
+    attachmentTemplateIds: attachmentTemplateIds ?? this.attachmentTemplateIds,
+    currentVersion: currentVersion ?? this.currentVersion,
   );
 
   Map<String, dynamic> toJson() => {
@@ -227,6 +275,11 @@ class StandaloneInvoiceModel extends Equatable {
     'invoiceType': invoiceType,
     'sourceProjectIds': sourceProjectIds,
     'clientId': clientId,
+    'status': statusName,
+    'periodStart': periodStart?.toIso8601String(),
+    'periodEnd': periodEnd?.toIso8601String(),
+    'attachmentTemplateIds': attachmentTemplateIds,
+    'currentVersion': currentVersion,
   };
 
   factory StandaloneInvoiceModel.fromJson(Map<String, dynamic> json) {
@@ -253,6 +306,11 @@ class StandaloneInvoiceModel extends Equatable {
       invoiceType: parseString(json['invoiceType'], fallback: 'standalone'),
       sourceProjectIds: parseStringList(json['sourceProjectIds']),
       clientId: parseStringOrNull(json['clientId']),
+      statusName: InvoiceStatus.parse(json['status']).name,
+      periodStart: parseDateOrNull(json['periodStart']),
+      periodEnd: parseDateOrNull(json['periodEnd']),
+      attachmentTemplateIds: parseStringList(json['attachmentTemplateIds']),
+      currentVersion: parseInt(json['currentVersion']),
     );
   }
 
@@ -279,5 +337,10 @@ class StandaloneInvoiceModel extends Equatable {
     invoiceType,
     sourceProjectIds,
     clientId,
+    statusName,
+    periodStart,
+    periodEnd,
+    attachmentTemplateIds,
+    currentVersion,
   ];
 }

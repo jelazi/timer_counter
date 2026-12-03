@@ -15,29 +15,37 @@ import 'app/desktop_window_handler.dart';
 import 'app/system_tray_service.dart';
 import 'core/constants/app_constants.dart';
 import 'core/services/backup_service.dart';
+import 'core/services/billing_defaults.dart';
 import 'core/services/daily_snapshot_service.dart';
 import 'core/services/deletion_journal_service.dart';
+import 'core/services/dock_service.dart';
+import 'core/services/monthly_target_scope.dart';
 import 'core/services/pocketbase_config.dart';
 import 'core/services/pocketbase_sync_service.dart';
 import 'core/services/pomodoro_alerts_service.dart';
 import 'core/services/snapshot_diff_service.dart';
 import 'core/services/work_reminder_service.dart';
+import 'core/utils/company_directory.dart';
 import 'core/utils/platform_utils.dart';
 import 'data/models/category_model.dart';
 import 'data/models/client_model.dart';
+import 'data/models/invoice_version_model.dart';
 import 'data/models/monthly_hours_target_model.dart';
 import 'data/models/project_client_model.dart';
 import 'data/models/project_model.dart';
+import 'data/models/report_template_model.dart';
 import 'data/models/running_timer_model.dart';
 import 'data/models/standalone_invoice_model.dart';
 import 'data/models/task_model.dart';
 import 'data/models/time_entry_model.dart';
 import 'data/repositories/category_repository.dart';
 import 'data/repositories/client_repository.dart';
+import 'data/repositories/invoice_version_repository.dart';
 import 'data/repositories/monthly_hours_target_repository.dart';
 import 'data/repositories/pomodoro_repository.dart';
 import 'data/repositories/project_client_repository.dart';
 import 'data/repositories/project_repository.dart';
+import 'data/repositories/report_template_repository.dart';
 import 'data/repositories/running_timer_repository.dart';
 import 'data/repositories/settings_repository.dart';
 import 'data/repositories/standalone_invoice_repository.dart';
@@ -71,6 +79,8 @@ Future<void> main() async {
   Hive.registerAdapter(StandaloneInvoiceModelAdapter());
   Hive.registerAdapter(ClientModelAdapter());
   Hive.registerAdapter(ProjectClientModelAdapter());
+  Hive.registerAdapter(InvoiceVersionModelAdapter());
+  Hive.registerAdapter(ReportTemplateModelAdapter());
 
   // Create & Initialize Repositories
   final categoryRepository = CategoryRepository();
@@ -95,6 +105,10 @@ Future<void> main() async {
   await projectClientRepository.init();
   final pomodoroRepository = PomodoroRepository();
   await pomodoroRepository.init();
+  final invoiceVersionRepository = InvoiceVersionRepository();
+  await invoiceVersionRepository.init();
+  final reportTemplateRepository = ReportTemplateRepository();
+  await reportTemplateRepository.init();
 
   // ── Deletion Journal ───────────────────────────────────────────────────
   // Attached before anything can delete, so no deletion goes unrecorded.
@@ -108,6 +122,7 @@ Future<void> main() async {
   standaloneInvoiceRepository.attachJournal(deletionJournal);
   clientRepository.attachJournal(deletionJournal);
   projectClientRepository.attachJournal(deletionJournal);
+  reportTemplateRepository.attachJournal(deletionJournal);
 
   final backupService = BackupService(
     timeEntryRepository: timeEntryRepository,
@@ -120,6 +135,8 @@ Future<void> main() async {
     standaloneInvoiceRepository: standaloneInvoiceRepository,
     clientRepository: clientRepository,
     projectClientRepository: projectClientRepository,
+    reportTemplateRepository: reportTemplateRepository,
+    invoiceVersionRepository: invoiceVersionRepository,
   );
 
   final snapshotService = DailySnapshotService(backupService: backupService, settingsRepository: settingsRepository);
@@ -155,13 +172,47 @@ Future<void> main() async {
     projectClientRepository: projectClientRepository,
     standaloneInvoiceRepository: standaloneInvoiceRepository,
     pomodoroRepository: pomodoroRepository,
+    invoiceVersionRepository: invoiceVersionRepository,
+    reportTemplateRepository: reportTemplateRepository,
     deletionJournal: deletionJournal,
   );
+
+  if (!settingsRepository.getTargetKindsMigrated()) {
+    final changed = migrateTargetKinds(
+      monthlyHoursTargetRepository.getAll(),
+      CompanyDirectory(clientRepository.getAll(), projectClientRepository.getAll()),
+      projectRepository.getAll(),
+    );
+    for (final target in changed) {
+      await monthlyHoursTargetRepository.update(target);
+      await pocketBaseSyncService?.pushMonthlyTarget(target);
+    }
+    await settingsRepository.setTargetKindsMigrated(true);
+  }
+
+  if (!settingsRepository.getReportTemplatesSeeded()) {
+    if (reportTemplateRepository.getAll().isEmpty) {
+      for (final template in seedTemplates(
+        reportPattern: settingsRepository.getInvoiceReportFilename(),
+        overheadPattern: settingsRepository.getInvoiceReportRezijniFilename(),
+        now: DateTime.now(),
+      )) {
+        await reportTemplateRepository.add(template);
+        await pocketBaseSyncService?.pushReportTemplate(template);
+      }
+    }
+    for (final client in clientsWithSeededDefaults(clientRepository.getAll(), standaloneInvoiceRepository.getAll())) {
+      await clientRepository.update(client);
+      await pocketBaseSyncService?.pushClient(client);
+    }
+    await settingsRepository.setReportTemplatesSeeded(true);
+  }
 
   // ── Desktop Window Manager & System Tray ───────────────────────────────
   SystemTrayService? systemTrayService;
   if (PlatformUtils.isDesktop) {
     systemTrayService = await _initDesktopShell(settingsRepository: settingsRepository);
+    if (settingsRepository.getTrayDisplay().hideDockIcon) await DockService.setHideDockIcon(true);
   }
 
   // ── Work Reminder Notifications (macOS only) ───────────────────────────
@@ -189,6 +240,8 @@ Future<void> main() async {
         clientRepository: clientRepository,
         projectClientRepository: projectClientRepository,
         pomodoroRepository: pomodoroRepository,
+        invoiceVersionRepository: invoiceVersionRepository,
+        reportTemplateRepository: reportTemplateRepository,
         pomodoroAlerts: pomodoroAlerts,
         systemTrayService: systemTrayService,
         pocketBaseSyncService: pocketBaseSyncService,
@@ -219,6 +272,8 @@ Future<PocketBaseSyncService?> _initPocketBaseSyncService({
   required ProjectClientRepository projectClientRepository,
   required StandaloneInvoiceRepository standaloneInvoiceRepository,
   required PomodoroRepository pomodoroRepository,
+  required InvoiceVersionRepository invoiceVersionRepository,
+  required ReportTemplateRepository reportTemplateRepository,
   required DeletionJournalService deletionJournal,
 }) async {
   PocketBaseSyncService? service;
@@ -242,6 +297,8 @@ Future<PocketBaseSyncService?> _initPocketBaseSyncService({
       projectClientRepo: projectClientRepository,
       invoiceRepo: standaloneInvoiceRepository,
       pomodoroRepo: pomodoroRepository,
+      versionRepo: invoiceVersionRepository,
+      templateRepo: reportTemplateRepository,
     )..attachJournal(deletionJournal);
     // If a token was persisted (e.g. AsyncAuthStore in the future), listeners
     // could be started here. For now we always require explicit login on web.
@@ -264,6 +321,8 @@ Future<PocketBaseSyncService?> _initPocketBaseSyncService({
     projectClientRepo: projectClientRepository,
     invoiceRepo: standaloneInvoiceRepository,
     pomodoroRepo: pomodoroRepository,
+    versionRepo: invoiceVersionRepository,
+    templateRepo: reportTemplateRepository,
   )..attachJournal(deletionJournal);
 
   final error = await service.signIn(pbConfig.email, pbConfig.password);

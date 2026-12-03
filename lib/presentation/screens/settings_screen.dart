@@ -7,15 +7,16 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/services/backup_service.dart';
 import '../../core/services/daily_snapshot_service.dart';
 import '../../core/services/data_export_service.dart';
+import '../../core/services/monthly_target_scope.dart';
 import '../../core/services/pocketbase_config.dart';
 import '../../core/services/pocketbase_sync_service.dart';
 import '../../core/utils/platform_utils.dart';
+import '../../data/models/client_model.dart';
 import '../../data/models/monthly_hours_target_model.dart';
 import '../../data/repositories/client_repository.dart';
 import '../../data/repositories/monthly_hours_target_repository.dart';
@@ -24,6 +25,8 @@ import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/task_repository.dart';
 import '../../data/repositories/time_entry_repository.dart';
+import '../blocs/client/client_bloc.dart';
+import '../blocs/client/client_state.dart';
 import '../blocs/settings/settings_bloc.dart';
 import '../blocs/settings/settings_event.dart';
 import '../blocs/settings/settings_state.dart';
@@ -31,7 +34,10 @@ import '../blocs/timer/timer_bloc.dart';
 import '../blocs/timer/timer_event.dart';
 import '../widgets/day_overrides_calendar.dart';
 import '../widgets/client_migration_dialog.dart';
+import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
+import '../widgets/monthly_target_dialog.dart';
+import '../widgets/monthly_target_mark.dart';
 import '../widgets/supplier_profile_dialog.dart';
 import 'backup_history_screen.dart';
 import 'work_context_screen.dart';
@@ -754,6 +760,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildMonthlyTargetsSection(BuildContext context) {
     final targetRepo = context.read<MonthlyHoursTargetRepository>();
     final projectRepo = context.read<ProjectRepository>();
+    final companies = watchCompanies(context);
     final targets = targetRepo.getAll();
 
     return Column(
@@ -783,30 +790,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   )
                 else
                   ...targets.map((target) {
-                    final projectNames = target.projectIds
-                        .map((id) {
-                          final p = projectRepo.getById(id);
-                          return p?.name ?? id;
-                        })
-                        .join(', ');
+                    final projectIds = targetProjectIds(target, companies);
+                    final projectId = projectIds.firstOrNull;
+                    final projectCompany = projectId == null ? null : companies.mainClientOf(projectId);
+                    final scope = switch (target.kind) {
+                      MonthlyTargetKind.company => '${tr('monthly_targets.kind_company')} · ${_targetProjectCount(context, projectIds.length)}',
+                      MonthlyTargetKind.project => '${tr('monthly_targets.kind_project')} · ${projectCompany?.name ?? tr('common.no_company')}',
+                      MonthlyTargetKind.custom => projectIds.map((id) => projectRepo.getById(id)?.name ?? id).join(', '),
+                    };
                     final settingsRepo = context.read<SettingsRepository>();
                     final usesOwnSchedule = settingsRepo.getContextUsesOwnSchedule(target.id);
                     final ownDays = settingsRepo.getAllContextDayOverrides().keys.where((k) => k.startsWith('${target.id}${AppConstants.contextKeySeparator}')).length;
                     final monthExceptions = settingsRepo.getContextMonthTargets(target.id).length;
+                    final schedule = _describeContext(usesOwnSchedule: usesOwnSchedule, ownDays: ownDays, monthExceptions: monthExceptions);
 
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(
-                        backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                        child: Icon(Icons.track_changes, color: Theme.of(context).colorScheme.onPrimaryContainer, size: 20),
-                      ),
+                      leading: MonthlyTargetMark(target: target, companies: companies, projectOf: projectRepo.getById),
                       title: Text(target.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                       subtitle: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${target.targetHours.toStringAsFixed(0)}h — $projectNames', overflow: TextOverflow.ellipsis),
+                          Text(scope, overflow: TextOverflow.ellipsis),
                           Text(
-                            _describeContext(usesOwnSchedule: usesOwnSchedule, ownDays: ownDays, monthExceptions: monthExceptions),
+                            '${target.targetHours.toStringAsFixed(0)}h · $schedule',
                             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.tertiary),
                           ),
                         ],
@@ -886,6 +893,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  String _targetProjectCount(BuildContext context, int count) {
+    final form = Intl.pluralLogic(count, locale: context.locale.languageCode, one: 'one', few: 'few', other: 'other');
+    return tr('monthly_targets.project_count.$form', namedArgs: {'count': '$count'});
+  }
+
   /// One-line summary of what a work context overrides, so the list shows at a
   /// glance which ones still follow the global settings.
   String _describeContext({required bool usesOwnSchedule, required int ownDays, required int monthExceptions}) {
@@ -902,102 +914,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() {});
   }
 
-  void _showTargetDialog(BuildContext context, {MonthlyHoursTargetModel? target}) {
+  Future<void> _showTargetDialog(BuildContext context, {MonthlyHoursTargetModel? target}) async {
     final targetRepo = context.read<MonthlyHoursTargetRepository>();
     final projectRepo = context.read<ProjectRepository>();
-    final allProjects = projectRepo.getActive();
-
-    final nameController = TextEditingController(text: target?.name ?? '');
-    final hoursController = TextEditingController(text: target?.targetHours.toString() ?? '');
-    List<String> selectedProjectIds = List<String>.from(target?.projectIds ?? []);
-
-    showDialog(
+    final clientState = context.read<ClientBloc>().state;
+    final companies = readCompanies(context);
+    final clients = clientState is ClientLoaded ? clientState.clients : const <ClientModel>[];
+    final projects = projectRepo.getAll();
+    final newTarget = await showDialog<MonthlyHoursTargetModel>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(target != null ? tr('monthly_targets.edit_target') : tr('monthly_targets.add_target')),
-          content: SizedBox(
-            width: 450,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: nameController,
-                  decoration: InputDecoration(labelText: tr('monthly_targets.target_name')),
-                  autofocus: true,
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: hoursController,
-                  decoration: InputDecoration(labelText: tr('monthly_targets.target_hours'), suffixText: 'h'),
-                  keyboardType: TextInputType.number,
-                ),
-                const SizedBox(height: 16),
-                Text(tr('monthly_targets.select_projects'), style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 200),
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: allProjects.map((project) {
-                        final isSelected = selectedProjectIds.contains(project.id);
-                        return FilterChip(
-                          label: Text(project.name),
-                          selected: isSelected,
-                          selectedColor: Color(project.colorValue).withValues(alpha: 0.3),
-                          avatar: CircleAvatar(backgroundColor: Color(project.colorValue), radius: 6),
-                          onSelected: (selected) {
-                            setDialogState(() {
-                              if (selected) {
-                                selectedProjectIds.add(project.id);
-                              } else {
-                                selectedProjectIds.remove(project.id);
-                              }
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(tr('common.cancel'))),
-            FilledButton(
-              onPressed: () async {
-                final name = nameController.text.trim();
-                final hours = double.tryParse(hoursController.text) ?? 0;
-                if (name.isEmpty || hours <= 0 || selectedProjectIds.isEmpty) return;
-
-                final newTarget = MonthlyHoursTargetModel(
-                  id: target?.id ?? const Uuid().v4(),
-                  name: name,
-                  targetHours: hours,
-                  projectIds: selectedProjectIds,
-                  createdAt: target?.createdAt ?? DateTime.now(),
-                );
-                if (target != null) {
-                  await targetRepo.update(newTarget);
-                } else {
-                  await targetRepo.add(newTarget);
-                }
-                if (context.mounted) {
-                  context.read<PocketBaseSyncService?>()?.pushMonthlyTarget(newTarget);
-                }
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-                if (context.mounted) setState(() {});
-              },
-              child: Text(tr('common.save')),
-            ),
-          ],
-        ),
-      ),
+      builder: (_) => MonthlyTargetDialog(target: target, companies: companies, clients: clients, projects: projects),
     );
+    if (newTarget == null) return;
+
+    if (target != null) {
+      await targetRepo.update(newTarget);
+    } else {
+      await targetRepo.add(newTarget);
+    }
+    if (context.mounted) {
+      context.read<PocketBaseSyncService?>()?.pushMonthlyTarget(newTarget);
+      setState(() {});
+    }
   }
 
   String _calculateDayHours(String start, String end) {

@@ -75,26 +75,31 @@ class MonthlyTargetCalculator {
   ///
   /// [hoursPerProject] holds the hours tracked in that month per project id and
   /// [todayHoursPerProject] the subset tracked today; both include running
-  /// timers where the caller accounts for them.
+  /// timers where the caller accounts for them. [projectIdsOf] resolves which
+  /// projects count for a target (see `targetProjectIds`); without it the
+  /// target's stored project list is used.
   List<MonthlyTargetProgress> progressFor(
     List<MonthlyHoursTargetModel> targets, {
     required DateTime monthStart,
     required Map<String, double> hoursPerProject,
     required Map<String, double> todayHoursPerProject,
+    Iterable<String> Function(MonthlyHoursTargetModel target)? projectIdsOf,
   }) {
+    final idsOf = projectIdsOf ?? (MonthlyHoursTargetModel t) => t.projectIds;
     return targets.map((target) {
-      final worked = _sumOf(target, hoursPerProject);
+      final ids = idsOf(target);
+      final worked = _sumOf(ids, hoursPerProject);
       return MonthlyTargetProgress(
         target: target,
         targetHours: targetHoursFor(target, monthStart.year, monthStart.month),
         workedHours: worked,
-        remainingWorkDays: remainingWorkDays(monthStart: monthStart, hasWorkedToday: _sumOf(target, todayHoursPerProject) > 0, contextId: target.id),
+        remainingWorkDays: remainingWorkDays(monthStart: monthStart, hasWorkedToday: _sumOf(ids, todayHoursPerProject) > 0, contextId: target.id),
       );
     }).toList();
   }
 
-  double _sumOf(MonthlyHoursTargetModel target, Map<String, double> hoursPerProject) {
-    return target.projectIds.fold(0.0, (sum, id) => sum + (hoursPerProject[id] ?? 0));
+  double _sumOf(Iterable<String> projectIds, Map<String, double> hoursPerProject) {
+    return projectIds.fold(0.0, (sum, id) => sum + (hoursPerProject[id] ?? 0));
   }
 
   static DateTime _dayOf(DateTime date) => DateTime(date.year, date.month, date.day);

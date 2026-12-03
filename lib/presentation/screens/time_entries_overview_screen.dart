@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/services/monthly_target_calculator.dart';
+import '../../core/services/monthly_target_scope.dart';
 import '../../core/services/pocketbase_sync_service.dart';
 import '../../core/utils/calendar_day.dart';
 import '../../core/utils/company_directory.dart';
@@ -27,6 +28,7 @@ import '../blocs/timer/timer_state.dart';
 import '../widgets/app_switch_tile.dart';
 import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
+import '../widgets/monthly_target_mark.dart';
 
 class TimeEntriesOverviewScreen extends StatefulWidget {
   const TimeEntriesOverviewScreen({super.key});
@@ -283,7 +285,7 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
         const SizedBox(height: 12),
 
         // Monthly targets progress
-        _buildMonthlyTargetsProgress(context, monthEntries, projectRepo),
+        _buildMonthlyTargetsProgress(context, monthEntries, projectRepo, companies),
       ],
     );
 
@@ -359,7 +361,7 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
     );
   }
 
-  Widget _buildMonthlyTargetsProgress(BuildContext context, List<TimeEntryModel> monthEntries, ProjectRepository projectRepo) {
+  Widget _buildMonthlyTargetsProgress(BuildContext context, List<TimeEntryModel> monthEntries, ProjectRepository projectRepo, CompanyDirectory companies) {
     final targetRepo = context.read<MonthlyHoursTargetRepository>();
     final settingsRepo = context.read<SettingsRepository>();
     final targets = targetRepo.getAll();
@@ -391,9 +393,13 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
 
     final earnedPerProject = Earnings.perProject(monthEntries, _getRunningTimersInRange(timerState, _monthStart, _monthEnd.add(const Duration(seconds: 1))), projectRepo.getById);
 
-    final progressList = MonthlyTargetCalculator(
-      settingsRepo,
-    ).progressFor(targets, monthStart: _monthStart, hoursPerProject: hoursPerProject, todayHoursPerProject: todayHoursPerProject);
+    final progressList = MonthlyTargetCalculator(settingsRepo).progressFor(
+      targets,
+      monthStart: _monthStart,
+      hoursPerProject: hoursPerProject,
+      todayHoursPerProject: todayHoursPerProject,
+      projectIdsOf: (target) => targetProjectIds(target, companies),
+    );
 
     return Column(
       children: [
@@ -404,13 +410,8 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
           final isComplete = progressItem.isComplete;
           final remainingWorkDays = progressItem.remainingWorkDays;
           final dailyNeeded = progressItem.dailyNeeded;
-          final projectNames = target.projectIds
-              .map((id) {
-                final p = projectRepo.getById(id);
-                return p?.name ?? '';
-              })
-              .where((n) => n.isNotEmpty)
-              .join(', ');
+          final projectIds = targetProjectIds(target, companies);
+          final projectNames = projectIds.map(projectRepo.getById).nonNulls.map((project) => project.name).join(', ');
 
           return Card(
             child: Padding(
@@ -420,12 +421,12 @@ class _TimeEntriesOverviewScreenState extends State<TimeEntriesOverviewScreen> {
                 children: [
                   Row(
                     children: [
-                      Icon(isComplete ? Icons.check_circle : Icons.track_changes, color: isComplete ? Colors.green : Theme.of(context).colorScheme.primary, size: 18),
+                      MonthlyTargetMark(target: target, companies: companies, projectOf: projectRepo.getById),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(target.name, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
                       ),
-                      _EarnedLabel(amount: target.projectIds.fold(0.0, (sum, id) => sum + (earnedPerProject[id] ?? 0)), compact: true),
+                      _EarnedLabel(amount: projectIds.fold(0.0, (sum, id) => sum + (earnedPerProject[id] ?? 0)), compact: true),
                       const SizedBox(width: 10),
                       Text(
                         '${workedHours.toStringAsFixed(1)}h / ${progressItem.targetHours.toStringAsFixed(0)}h',

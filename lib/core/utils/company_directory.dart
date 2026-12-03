@@ -88,6 +88,12 @@ class CompanyDirectory {
 
   List<ClientModel> clientsOf(String projectId) => [for (final id in _clientIdsByProject[projectId] ?? const <String>[]) _clients[id]!];
 
+  /// Projects whose main company is [clientId].
+  Set<String> projectIdsOfClient(String clientId) => {
+    for (final entry in _clientIdsByProject.entries)
+      if (entry.value.isNotEmpty && entry.value.first == clientId) entry.key,
+  };
+
   Color colorOfClient(String? clientId) => clientId == null ? noCompanyColor : _colors[clientId] ?? noCompanyColor;
 
   /// The colour that marks work on [projectId]: its main company's, grey without one.

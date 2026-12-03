@@ -24,12 +24,11 @@ import '../blocs/timer/timer_state.dart';
 import '../widgets/client_migration_dialog.dart';
 import '../widgets/company_marks.dart';
 import '../widgets/desktop/desktop_sidebar.dart';
+import 'billing_screen.dart';
 import 'clients_screen.dart';
-import 'pdf_reports_screen.dart';
 import 'pomodoro_screen.dart';
 import 'projects_screen.dart';
 import 'settings_screen.dart';
-import 'standalone_invoices_screen.dart';
 import 'statistics_screen.dart';
 import 'time_entries_overview_screen.dart';
 import 'time_tracking_screen.dart';
@@ -41,14 +40,13 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-enum _Section { tracking, pomodoro, entries, projects, clients, statistics, pdfReports, invoices, settings }
+enum _Section { tracking, pomodoro, entries, projects, clients, statistics, billing, settings }
 
 class _HomeScreenState extends State<HomeScreen> {
   _Section _selected = _Section.tracking;
   List<_Section> _sections = const [];
 
-  /// Desktop and web show the full navigation set; mobile omits PDF Reports and Standalone Invoices
-  /// and shows the pomodoro only when its bottom-bar tab is switched on.
+  /// Mobile shows the pomodoro only when its bottom-bar tab is switched on.
   static List<_Section> _sectionsFor(PomodoroState pomodoro) => PlatformUtils.isMobile
       ? [
           _Section.tracking,
@@ -57,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _Section.projects,
           _Section.clients,
           _Section.statistics,
+          _Section.billing,
           _Section.settings,
         ]
       : [
@@ -66,8 +65,7 @@ class _HomeScreenState extends State<HomeScreen> {
           _Section.projects,
           _Section.clients,
           _Section.statistics,
-          _Section.pdfReports,
-          _Section.invoices,
+          _Section.billing,
           _Section.settings,
         ];
 
@@ -78,8 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _Section.projects => const ProjectsScreen(),
     _Section.clients => const ClientsScreen(),
     _Section.statistics => const StatisticsScreen(),
-    _Section.pdfReports => const PdfReportsScreen(),
-    _Section.invoices => const StandaloneInvoicesScreen(),
+    _Section.billing => const BillingScreen(),
     _Section.settings => const SettingsScreen(),
   };
 
@@ -174,8 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _Section.projects => NavigationDestination(icon: const Icon(Icons.folder_outlined), selectedIcon: const Icon(Icons.folder), label: tr('nav.projects')),
     _Section.clients => NavigationDestination(icon: const Icon(Icons.business_outlined), selectedIcon: const Icon(Icons.business), label: tr('nav.clients')),
     _Section.statistics => NavigationDestination(icon: const Icon(Icons.bar_chart_outlined), selectedIcon: const Icon(Icons.bar_chart), label: tr('nav.statistics')),
-    _Section.pdfReports => NavigationDestination(icon: const Icon(Icons.picture_as_pdf_outlined), label: tr('nav.pdf_reports')),
-    _Section.invoices => NavigationDestination(icon: const Icon(Icons.receipt_long_outlined), label: tr('nav.standalone_invoices')),
+    _Section.billing => NavigationDestination(icon: const Icon(Icons.receipt_long), label: tr('nav.billing')),
     _Section.settings => NavigationDestination(icon: const Icon(Icons.settings_outlined), selectedIcon: const Icon(Icons.settings), label: tr('nav.settings')),
   };
 
@@ -186,8 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _Section.projects => SidebarItem(icon: Icons.folder_outlined, label: tr('nav.projects'), section: tr('nav.section_tracking')),
     _Section.clients => SidebarItem(icon: Icons.business_outlined, label: tr('nav.clients'), section: tr('nav.section_tracking')),
     _Section.statistics => SidebarItem(icon: Icons.bar_chart, label: tr('nav.statistics'), section: tr('nav.section_reports')),
-    _Section.pdfReports => SidebarItem(icon: Icons.picture_as_pdf_outlined, label: tr('nav.pdf_reports'), section: tr('nav.section_reports')),
-    _Section.invoices => SidebarItem(icon: Icons.receipt_long_outlined, label: tr('nav.standalone_invoices'), section: tr('nav.section_reports')),
+    _Section.billing => SidebarItem(icon: Icons.receipt_long, label: tr('nav.billing'), section: tr('nav.section_reports')),
     _Section.settings => SidebarItem(icon: Icons.settings_outlined, label: tr('nav.settings')),
   };
 

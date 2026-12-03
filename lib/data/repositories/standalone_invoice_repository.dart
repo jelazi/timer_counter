@@ -63,6 +63,14 @@ class StandaloneInvoiceRepository {
     await _box.clear();
   }
 
+  /// Number for the next invoice to be issued: one above both the highest number ever issued and the counter the
+  /// user can set in the settings. Gaps are never filled, so a cancelled invoice's number is not reused.
+  int nextIssueNumber() {
+    final highest = _box.values.where((i) => !i.isDraft).fold<int>(0, (max, i) => i.invoiceNumber > max ? i.invoiceNumber : max);
+    final counter = getCurrentInvoiceNumber();
+    return (highest > counter ? highest : counter) + 1;
+  }
+
   /// Get all invoice numbers currently in use.
   Set<int> getUsedInvoiceNumbers() {
     return _box.values.map((e) => e.invoiceNumber).toSet();

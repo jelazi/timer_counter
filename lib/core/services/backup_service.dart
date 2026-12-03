@@ -7,18 +7,22 @@ import 'package:path_provider/path_provider.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/client_model.dart';
 import '../../data/models/invoice_settings.dart';
+import '../../data/models/invoice_version_model.dart';
 import '../../data/models/monthly_hours_target_model.dart';
 import '../../data/models/project_client_model.dart';
 import '../../data/models/project_model.dart';
+import '../../data/models/report_template_model.dart';
 import '../../data/models/standalone_invoice_model.dart';
 import '../../data/models/supplier_profile.dart';
 import '../../data/models/task_model.dart';
 import '../../data/models/time_entry_model.dart';
 import '../../data/repositories/category_repository.dart';
 import '../../data/repositories/client_repository.dart';
+import '../../data/repositories/invoice_version_repository.dart';
 import '../../data/repositories/monthly_hours_target_repository.dart';
 import '../../data/repositories/project_client_repository.dart';
 import '../../data/repositories/project_repository.dart';
+import '../../data/repositories/report_template_repository.dart';
 import '../../data/repositories/running_timer_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/standalone_invoice_repository.dart';
@@ -43,6 +47,8 @@ class BackupService {
   final StandaloneInvoiceRepository _standaloneInvoiceRepository;
   final ClientRepository _clientRepository;
   final ProjectClientRepository _projectClientRepository;
+  final ReportTemplateRepository? _templateRepository;
+  final InvoiceVersionRepository? _versionRepository;
 
   BackupService({
     required TimeEntryRepository timeEntryRepository,
@@ -55,6 +61,8 @@ class BackupService {
     required StandaloneInvoiceRepository standaloneInvoiceRepository,
     required ClientRepository clientRepository,
     required ProjectClientRepository projectClientRepository,
+    ReportTemplateRepository? reportTemplateRepository,
+    InvoiceVersionRepository? invoiceVersionRepository,
   }) : _timeEntryRepository = timeEntryRepository,
        _projectRepository = projectRepository,
        _taskRepository = taskRepository,
@@ -64,7 +72,9 @@ class BackupService {
        _monthlyTargetRepository = monthlyTargetRepository,
        _standaloneInvoiceRepository = standaloneInvoiceRepository,
        _clientRepository = clientRepository,
-       _projectClientRepository = projectClientRepository;
+       _projectClientRepository = projectClientRepository,
+       _templateRepository = reportTemplateRepository,
+       _versionRepository = invoiceVersionRepository;
 
   /// Serialize the complete local dataset.
   ///
@@ -86,6 +96,8 @@ class BackupService {
       'standalone_invoices': _standaloneInvoiceRepository.getAll().map((i) => i.toJson()).toList(),
       'clients': _clientRepository.getAll().map((c) => c.toJson()).toList(),
       'project_clients': _projectClientRepository.getAll().map((l) => l.toJson()).toList(),
+      if (_templateRepository != null) 'report_templates': _templateRepository.getAll().map((t) => t.toJson()).toList(),
+      if (_versionRepository != null) 'invoice_versions': _versionRepository.getAll().map((v) => v.toJson()).toList(),
       'supplier_profile': _settingsRepository.getSupplierProfile()?.toJson(),
       'settings': _exportSettings(),
     };
@@ -169,6 +181,17 @@ class BackupService {
     }
     for (final l in _mapsIn(jsonData['project_clients'])) {
       await _projectClientRepository.add(ProjectClientModel.fromJson(l));
+    }
+    if (jsonData.containsKey('report_templates')) {
+      await _templateRepository?.deleteAll();
+      for (final t in _mapsIn(jsonData['report_templates'])) {
+        await _templateRepository?.add(ReportTemplateModel.fromJson(t));
+      }
+    }
+    // Versions are an archive: a restore only adds the ones this device lacks and never removes any.
+    for (final v in _mapsIn(jsonData['invoice_versions'])) {
+      final version = InvoiceVersionModel.fromJson(v);
+      if (_versionRepository?.getById(version.id) == null) await _versionRepository?.add(version);
     }
     final profile = jsonData['supplier_profile'];
     if (profile is Map) {

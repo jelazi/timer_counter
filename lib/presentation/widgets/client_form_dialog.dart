@@ -5,15 +5,20 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/utils/company_directory.dart';
 import '../../data/models/client_model.dart';
+import '../../data/models/report_template_model.dart';
+import '../blocs/billing/billing_bloc.dart';
+import '../blocs/billing/billing_state.dart';
 import '../blocs/client/client_bloc.dart';
 import '../blocs/client/client_state.dart';
+import 'report_template_picker.dart';
 
 /// Create or edit a client. Returns the saved [ClientModel], or null when cancelled.
 class ClientFormDialog extends StatefulWidget {
   final ClientModel? client;
   final Color initialColor;
+  final List<ReportTemplateModel> activeTemplates;
 
-  const ClientFormDialog({super.key, this.client, required this.initialColor});
+  const ClientFormDialog({super.key, this.client, required this.initialColor, this.activeTemplates = const []});
 
   static Future<ClientModel?> show(BuildContext context, {ClientModel? client}) {
     final clientState = context.read<ClientBloc>().state;
@@ -22,9 +27,11 @@ class ClientFormDialog extends StatefulWidget {
       ClientLoaded(:final clients) => CompanyDirectory.suggestColor(clients),
       _ => CompanyDirectory.palette.first,
     };
+    final billingState = context.read<BillingBloc>().state;
+    final activeTemplates = billingState is BillingLoaded ? billingState.activeTemplates : const <ReportTemplateModel>[];
     return showDialog<ClientModel>(
       context: context,
-      builder: (_) => ClientFormDialog(client: client, initialColor: initialColor),
+      builder: (_) => ClientFormDialog(client: client, initialColor: initialColor, activeTemplates: activeTemplates),
     );
   }
 
@@ -43,12 +50,14 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
   late final TextEditingController _phone;
   late final TextEditingController _notes;
   late Color _color;
+  late final Set<String> _defaultTemplateIds;
 
   @override
   void initState() {
     super.initState();
     final c = widget.client;
     _color = widget.initialColor;
+    _defaultTemplateIds = c?.defaultTemplateIds.toSet() ?? {};
     _name = TextEditingController(text: c?.name ?? '');
     _ico = TextEditingController(text: c?.ico ?? '');
     _dic = TextEditingController(text: c?.dic ?? '');
@@ -82,6 +91,7 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
         phone: _phone.text.trim(),
         notes: _notes.text.trim(),
         colorValue: _color.toARGB32(),
+        defaultTemplateIds: _defaultTemplateIds.toList(),
       ),
     );
   }
@@ -133,6 +143,19 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
                 _field(_notes, 'clients.notes', maxLines: 3),
                 const SizedBox(height: 16),
                 _ColorPicker(selected: _color, onChanged: (c) => setState(() => _color = c)),
+                const SizedBox(height: 16),
+                ReportTemplatePicker(
+                  label: tr('clients.default_report_attachments'),
+                  templates: widget.activeTemplates,
+                  selectedIds: _defaultTemplateIds,
+                  onChanged: (id, selected) => setState(() {
+                    if (selected) {
+                      _defaultTemplateIds.add(id);
+                    } else {
+                      _defaultTemplateIds.remove(id);
+                    }
+                  }),
+                ),
               ],
             ),
           ),

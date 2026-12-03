@@ -19,14 +19,14 @@ Agreed with the owner on 2026-12-03 (grilling session). "Company" = `ClientModel
   company chart in company colours, project charts in shades of their company colour. Project/task picker
   grouped under company headers.
 
-## Phase 2 — monthly targets
+## Phase 2 — monthly targets (done 2026-12-03, owner check pending)
 
 - Q6 Three target kinds: company (all projects whose main company it is, including later ones), project, custom
   group (today's behaviour). Migration: group whose projects all share one main company and contains all of its
   projects → company target; single-project group → project target; everything else → custom group. Targets
   are shown in the company colour (+ project dot for project targets).
 
-## Phase 3 — billing and report generator
+## Phase 3 — billing and report generator (done 2026-12-03, owner check pending)
 
 - Q7 One "Billing" (Fakturace) screen replaces PDF reports + Invoices. Top: invoice list filterable by company
   (colour, number, period, amount, status). "New invoice" wizard: company → period (default last month) →
@@ -57,3 +57,45 @@ Agreed with the owner on 2026-12-03 (grilling session). "Company" = `ClientModel
 ## Order
 
 Phase 1 → 2 → 3 (Q16); data backup before phase 3. Small chunks may go to Codex, always reviewed.
+
+## Release
+
+All three phases ship together with one PocketBase import (decided 2026-12-03). The release guide tells the owner
+to back up the server and import the schema changes **before** installing the new app on any device, so one-off
+local migrations (e.g. phase 2 target kinds) push their result to a server that already has the new fields.
+
+## Phase 2 — design notes for implementation
+
+- `MonthlyHoursTargetModel` gets `kind` (`custom` | `company` | `project`, default `custom`) and `clientId`
+  (company targets). A project target keeps its single project in `projectIds`.
+- A target's effective projects: company → every project whose MAIN company is `clientId` (computed live, so new
+  projects count); project → `projectIds.first`; custom → `projectIds`.
+- One-off migration on start-up (flag in settings): custom target with exactly one project → project target;
+  custom target whose projects all share one main company and include all that company's non-archived projects →
+  company target; the rest stay custom. Migrated targets are pushed to the server.
+
+## Phase 3 — design notes for implementation
+
+Data (all new invoice fields travel inside the existing `invoices.data` JSON, so `invoices` needs no schema change):
+- `StandaloneInvoiceModel` + `status` (`draft` | `issued` | `cancelled`; existing invoices read as `issued`),
+  `periodStart` / `periodEnd`, `attachmentTemplateIds`, `currentVersion` (0 = never issued). A draft has
+  `invoiceNumber` 0.
+- `InvoiceVersionModel` (new box): id, invoiceId, version, createdAt, note, invoice snapshot JSON, file names,
+  local folder. Immutable. PocketBase collection `invoice_versions` (item_id, user, invoice_id, version,
+  created_at, data JSON, `files` file field, multiple).
+- `ReportTemplateModel` (new box): id, name, type (`daily_detail` | `task_summary` | `project_summary` |
+  `merged_tasks` | `csv_table`), filename pattern (`{month}` `{year}` `{firma}`), showAmounts / showNotes /
+  showRates, merge rules (task name → reported as), isArchived. PocketBase collection `report_templates`
+  (item_id, user, data JSON).
+- `ClientModel.defaultTemplateIds` → `clients.default_template_ids` (text, comma separated).
+
+Behaviour:
+- Issuing a draft: number = max(highest issued number, settings counter) + 1, counter set to it; status issued;
+  version 1 created. Saving an issued invoice through the wizard creates version N+1. Every version renders the
+  invoice PDF + the selected attachments, writes them to `<root>/<company>/<year>/<number>/v<N>/` and uploads
+  them with the version record.
+- Cancel (storno): status cancelled, a version is recorded; nothing is deleted.
+- Wizard defaults for a company come from its latest invoice: projects (`sourceProjectIds`), line mode, texts,
+  due-days, bank details, attachments; period = previous month.
+- Seeded templates: "Výkaz po dnech" (daily_detail) and "Výkaz – režijní" (merged_tasks, Angličtina → Režijní
+  čas) — the two reports of today — set as default attachments of companies that already have invoices.

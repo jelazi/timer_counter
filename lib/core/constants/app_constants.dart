@@ -15,6 +15,8 @@ class AppConstants {
   static const String standaloneInvoicesBox = 'standalone_invoices';
   static const String clientsBox = 'clients';
   static const String projectClientsBox = 'project_clients';
+  static const String invoiceVersionsBox = 'invoice_versions';
+  static const String reportTemplatesBox = 'report_templates';
   static const String pomodoroBox = 'pomodoro';
   static const String pomodoroSessionsBox = 'pomodoro_sessions';
 
@@ -78,6 +80,9 @@ class AppConstants {
 
   // Whether the "create clients from invoices" preview was already offered on this device
   static const String clientMigrationOffered = 'client_migration_offered';
+  static const String targetKindsMigrated = 'target_kinds_migrated';
+  static const String reportTemplatesSeeded = 'report_templates_seeded';
+  static const String invoiceArchiveRoot = 'invoice_archive_root';
 
   // Invoice Numbering
   static const String invoiceNumberCounter = 'invoice_number_counter';

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -8,11 +9,13 @@ import 'package:pocketbase/pocketbase.dart';
 import '../../core/constants/app_constants.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/client_model.dart';
+import '../../data/models/invoice_version_model.dart';
 import '../../data/models/monthly_hours_target_model.dart';
 import '../../data/models/pomodoro_session.dart';
 import '../../data/models/pomodoro_settings.dart';
 import '../../data/models/project_client_model.dart';
 import '../../data/models/project_model.dart';
+import '../../data/models/report_template_model.dart';
 import '../../data/models/running_timer_model.dart';
 import '../../data/models/standalone_invoice_model.dart';
 import '../../data/models/supplier_profile.dart';
@@ -20,10 +23,12 @@ import '../../data/models/task_model.dart';
 import '../../data/models/time_entry_model.dart';
 import '../../data/repositories/category_repository.dart';
 import '../../data/repositories/client_repository.dart';
+import '../../data/repositories/invoice_version_repository.dart';
 import '../../data/repositories/monthly_hours_target_repository.dart';
 import '../../data/repositories/pomodoro_repository.dart';
 import '../../data/repositories/project_client_repository.dart';
 import '../../data/repositories/project_repository.dart';
+import '../../data/repositories/report_template_repository.dart';
 import '../../data/repositories/running_timer_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../data/repositories/standalone_invoice_repository.dart';
@@ -58,6 +63,8 @@ enum SyncCollection {
   pomodoroState,
   pomodoroSettings,
   pomodoroSessions,
+  invoiceVersions,
+  reportTemplates,
 }
 
 /// Collections added for per-context work schedules.
@@ -91,6 +98,12 @@ const _pomodoroStateItem = 'current';
 /// Finished pomodoro sessions. Records never change, they are only added or
 /// deleted, and a full upload never deletes server records the device lacks.
 const _pomodoroSessionsCollection = 'pomodoro_sessions';
+
+/// Archived invoice versions with their PDFs in the `files` field. Records are only added, never changed or
+/// deleted by the app; the files go up with the record and are read back from the version's local folder when the
+/// upload has to be retried.
+const _invoiceVersionsCollection = 'invoice_versions';
+const _reportTemplatesCollection = 'report_templates';
 
 /// Callback for reporting sync progress.
 typedef SyncProgressCallback = void Function(String message, double progress);
@@ -208,6 +221,8 @@ class PocketBaseSyncService {
   final ProjectClientRepository _projectClientRepo;
   final StandaloneInvoiceRepository _invoiceRepo;
   final PomodoroRepository? _pomodoroRepo;
+  final InvoiceVersionRepository? _versionRepo;
+  final ReportTemplateRepository? _templateRepo;
   final http.Client Function()? _httpClientFactory;
 
   late PocketBase _pb;
@@ -285,6 +300,8 @@ class PocketBaseSyncService {
     required ProjectClientRepository projectClientRepo,
     required StandaloneInvoiceRepository invoiceRepo,
     PomodoroRepository? pomodoroRepo,
+    InvoiceVersionRepository? versionRepo,
+    ReportTemplateRepository? templateRepo,
     @visibleForTesting http.Client Function()? httpClientFactory,
   }) : _categoryRepo = categoryRepo,
        _projectRepo = projectRepo,
@@ -297,6 +314,8 @@ class PocketBaseSyncService {
        _projectClientRepo = projectClientRepo,
        _invoiceRepo = invoiceRepo,
        _pomodoroRepo = pomodoroRepo,
+       _versionRepo = versionRepo,
+       _templateRepo = templateRepo,
        _httpClientFactory = httpClientFactory {
     _pb = _createClient(serverUrl);
     _ledger = SyncLedger.decode(_settingsRepo.getPocketBaseSyncLedger());
@@ -432,6 +451,8 @@ class PocketBaseSyncService {
     await _clientRepo.deleteAll();
     await _projectClientRepo.deleteAll();
     await _invoiceRepo.deleteAll();
+    await _versionRepo?.clear();
+    await _templateRepo?.deleteAll();
     await _settingsRepo.clearSupplierProfile();
     await _pomodoroRepo?.clearAccountData();
     await _settingsRepo.setPocketBaseLastSync('');
@@ -568,7 +589,16 @@ class PocketBaseSyncService {
     } catch (e) {
       debugPrint('[PocketBaseSync] Error stopping context listeners: $e');
     }
-    for (final collection in [_clientsCollection, _projectClientsCollection, _invoicesCollection, _userSettingsCollection, _pomodoroStateCollection, _pomodoroSessionsCollection]) {
+    for (final collection in [
+      _clientsCollection,
+      _projectClientsCollection,
+      _invoicesCollection,
+      _userSettingsCollection,
+      _pomodoroStateCollection,
+      _pomodoroSessionsCollection,
+      _invoiceVersionsCollection,
+      _reportTemplatesCollection,
+    ]) {
       try {
         await _pb.collection(collection).unsubscribe();
       } catch (e) {
@@ -669,6 +699,70 @@ class PocketBaseSyncService {
   Future<void> pushInvoice(StandaloneInvoiceModel i) => _pushUpsert(_invoicesCollection, i.id, _invoiceToMap(i));
 
   Future<void> deleteInvoice(String id) => _pushDelete(_invoicesCollection, id);
+
+  Future<void> pushReportTemplate(ReportTemplateModel t) => _pushUpsert(_reportTemplatesCollection, t.id, _reportTemplateToMap(t));
+
+  Future<void> deleteReportTemplate(String id) => _pushDelete(_reportTemplatesCollection, id);
+
+  /// Upload [version] with the files in its local folder; queued and retried like any other change.
+  Future<void> pushInvoiceVersion(InvoiceVersionModel version) async {
+    final ledgerVersion = _ledger.markPending(_invoiceVersionsCollection, version.id, PendingOp.upsert);
+    await _saveLedger();
+    if (!await _ensureAuth()) return;
+    if (await _uploadInvoiceVersion(version.id)) {
+      _ledger.confirm(_invoiceVersionsCollection, version.id);
+      _ledger.clearPending(_invoiceVersionsCollection, version.id, version: ledgerVersion);
+      await _saveLedger();
+    }
+  }
+
+  /// Creates the version record with its files unless the server already has it.
+  Future<bool> _uploadInvoiceVersion(String versionId) async {
+    final version = _versionRepo?.getById(versionId);
+    if (version == null) return true;
+    try {
+      final existing = await _pb.collection(_invoiceVersionsCollection).getList(filter: 'item_id = "$versionId" && user = "$userId"', perPage: 1);
+      if (existing.items.isNotEmpty) return true;
+      final files = <http.MultipartFile>[];
+      for (final name in version.fileNames) {
+        final bytes = await readVersionFileLocally(version, name);
+        if (bytes != null) files.add(http.MultipartFile.fromBytes('files', bytes, filename: name));
+      }
+      await _pb.collection(_invoiceVersionsCollection).create(body: {..._invoiceVersionToMap(version), 'user': userId}, files: files);
+      return true;
+    } catch (e) {
+      debugPrint('[PocketBaseSync] upload invoice version $versionId error: $e');
+      return false;
+    }
+  }
+
+  /// The bytes of [fileName] of [version] from its local folder, or null when this device does not have it.
+  static Future<Uint8List?> readVersionFileLocally(InvoiceVersionModel version, String fileName) async {
+    if (version.localDir.isEmpty) return null;
+    final file = File('${version.localDir}/$fileName');
+    return await file.exists() ? file.readAsBytes() : null;
+  }
+
+  /// Downloads [fileName] of [version] from the server (e.g. on a device that did not issue it).
+  Future<Uint8List?> downloadInvoiceVersionFile(InvoiceVersionModel version, String fileName) async {
+    if (!await _ensureAuth()) return null;
+    try {
+      final existing = await _pb.collection(_invoiceVersionsCollection).getList(filter: 'item_id = "${version.id}" && user = "$userId"', perPage: 1);
+      if (existing.items.isEmpty) return null;
+      final record = existing.items.first;
+      final stored = record.getListValue<String>('files').where((f) => _originalFileName(f) == fileName || f == fileName).firstOrNull;
+      if (stored == null) return null;
+      final token = await _pb.files.getToken();
+      final response = await (_httpClientFactory?.call() ?? http.Client()).get(_pb.files.getURL(record, stored, token: token));
+      return response.statusCode == 200 ? response.bodyBytes : null;
+    } catch (e) {
+      debugPrint('[PocketBaseSync] download invoice version file error: $e');
+      return null;
+    }
+  }
+
+  /// PocketBase stores `name.pdf` as `name_<random>.pdf`.
+  static String _originalFileName(String stored) => stored.replaceFirstMapped(RegExp(r'_[a-zA-Z0-9]{10}(\.[^.]+)$'), (m) => m[1]!);
 
   Future<void> pushSupplierProfile() {
     final profile = _settingsRepo.getSupplierProfile();
@@ -801,6 +895,9 @@ class PocketBaseSyncService {
         if (collection == _pomodoroStateCollection) {
           if (!await _syncPomodoroState()) continue;
           _ledger.confirm(collection, itemId);
+        } else if (collection == _invoiceVersionsCollection) {
+          if (!await _uploadInvoiceVersion(itemId)) continue;
+          _ledger.confirm(collection, itemId);
         } else if (op == PendingOp.delete) {
           if (!await _deleteRecord(collection, itemId)) continue;
           _ledger.unconfirm(collection, itemId);
@@ -856,6 +953,9 @@ class PocketBaseSyncService {
       case _invoicesCollection:
         final i = _invoiceRepo.getById(itemId);
         return i == null ? null : _invoiceToMap(i);
+      case _reportTemplatesCollection:
+        final t = _templateRepo?.getById(itemId);
+        return t == null ? null : _reportTemplateToMap(t);
       case _pomodoroSessionsCollection:
         final record = _pomodoroRepo?.getRecord(itemId);
         return record == null ? null : _pomodoroRecordToMap(record);
@@ -981,6 +1081,8 @@ class PocketBaseSyncService {
       final remoteClients = await _downloadOptionalCollection(_clientsCollection, _clientFromMap);
       final remoteProjectClients = await _downloadOptionalCollection(_projectClientsCollection, _projectClientFromMap);
       final remoteInvoices = await _downloadOptionalCollection(_invoicesCollection, _invoiceFromMap);
+      final remoteVersions = _versionRepo == null ? null : await _downloadOptionalCollection(_invoiceVersionsCollection, _invoiceVersionFromMap);
+      final remoteTemplates = _templateRepo == null ? null : await _downloadOptionalCollection(_reportTemplatesCollection, _reportTemplateFromMap);
       final remoteUserSettings = await _downloadOptionalCollection<Map<String, dynamic>>(_userSettingsCollection, (m) => m);
       final remotePomodoroStates = _pomodoroRepo == null ? null : await _downloadOptionalCollection<Map<String, dynamic>>(_pomodoroStateCollection, (m) => m);
       final remotePomodoroRecords = _pomodoroRepo == null ? null : await _downloadOptionalCollection(_pomodoroSessionsCollection, _pomodoroRecordFromMap);
@@ -1069,6 +1171,28 @@ class PocketBaseSyncService {
             (i) => _invoiceRepo.add(i),
             (id) => _invoiceRepo.delete(id),
             (i) => i.id,
+          );
+        }
+        final versionRepo = _versionRepo;
+        if (remoteVersions != null && versionRepo != null) {
+          await _replaceLocal<InvoiceVersionModel>(
+            _invoiceVersionsCollection,
+            remoteVersions,
+            versionRepo.getAll().map((v) => v.id).toSet(),
+            (v) => versionRepo.add(v.copyWith(localDir: versionRepo.getById(v.id)?.localDir ?? '')),
+            (id) => versionRepo.remove(id),
+            (v) => v.id,
+          );
+        }
+        final templateRepo = _templateRepo;
+        if (remoteTemplates != null && templateRepo != null) {
+          await _replaceLocal<ReportTemplateModel>(
+            _reportTemplatesCollection,
+            remoteTemplates,
+            templateRepo.getAll().map((t) => t.id).toSet(),
+            (t) => templateRepo.add(t),
+            (id) => templateRepo.delete(id),
+            (t) => t.id,
           );
         }
       });
@@ -1392,6 +1516,37 @@ class PocketBaseSyncService {
     } catch (e) {
       debugPrint('[PocketBaseSync] Client collections unavailable, real-time sync for them is off: $e');
     }
+    await _subscribeBillingCollections();
+  }
+
+  /// Real-time updates for invoice versions and report templates, optional like the client collections.
+  Future<void> _subscribeBillingCollections() async {
+    final versionRepo = _versionRepo;
+    final templateRepo = _templateRepo;
+    try {
+      if (versionRepo != null && await _serverHasCollection(_invoiceVersionsCollection)) {
+        await _pb.collection(_invoiceVersionsCollection).subscribe('*', (e) {
+          if (_suppressListeners) return;
+          _handleEvent<InvoiceVersionModel>(
+            _invoiceVersionsCollection,
+            e,
+            _invoiceVersionFromMap,
+            (v) => versionRepo.add(v.copyWith(localDir: versionRepo.getById(v.id)?.localDir ?? '')),
+            (id) => versionRepo.remove(id),
+          );
+          _collectionChangeController.add(SyncCollection.invoiceVersions);
+        }, filter: 'user = "$userId"');
+      }
+      if (templateRepo != null && await _serverHasCollection(_reportTemplatesCollection)) {
+        await _pb.collection(_reportTemplatesCollection).subscribe('*', (e) {
+          if (_suppressListeners) return;
+          _handleEvent<ReportTemplateModel>(_reportTemplatesCollection, e, _reportTemplateFromMap, (t) => templateRepo.add(t), (id) => templateRepo.delete(id));
+          _collectionChangeController.add(SyncCollection.reportTemplates);
+        }, filter: 'user = "$userId"');
+      }
+    } catch (e) {
+      debugPrint('[PocketBaseSync] Billing collections unavailable, real-time sync for them is off: $e');
+    }
   }
 
   /// Real-time pomodoro state. Every event is merged, never applied blindly;
@@ -1531,6 +1686,7 @@ class PocketBaseSyncService {
       _clientsCollection: {for (final c in _clientRepo.getAll()) c.id: _clientToMap(c)},
       _projectClientsCollection: {for (final l in _projectClientRepo.getAll()) l.id: _projectClientToMap(l)},
       _invoicesCollection: {for (final i in _invoiceRepo.getAll()) i.id: _invoiceToMap(i)},
+      if (_templateRepo != null) _reportTemplatesCollection: {for (final t in _templateRepo.getAll()) t.id: _reportTemplateToMap(t)},
     };
     for (final entry in collections.entries) {
       try {
@@ -1538,6 +1694,9 @@ class PocketBaseSyncService {
       } catch (e) {
         debugPrint('[PocketBaseSync] ${entry.key} upload skipped: $e');
       }
+    }
+    for (final version in _versionRepo?.getAll() ?? const <InvoiceVersionModel>[]) {
+      if (await _uploadInvoiceVersion(version.id)) _ledger.confirm(_invoiceVersionsCollection, version.id);
     }
     final profile = _settingsRepo.getSupplierProfile();
     if (profile != null && await _upsertRecord(_userSettingsCollection, _supplierProfileItem, _supplierProfileToMap(profile))) {
@@ -1912,6 +2071,8 @@ class PocketBaseSyncService {
     'target_hours': t.targetHours,
     'project_ids': t.projectIds.join(','),
     'created_at': t.createdAt.toIso8601String(),
+    'kind': t.kindName,
+    'client_id': t.clientId ?? '',
   };
 
   MonthlyHoursTargetModel _monthlyTargetFromMap(Map<String, dynamic> m) => MonthlyHoursTargetModel(
@@ -1920,6 +2081,11 @@ class PocketBaseSyncService {
     targetHours: (m['target_hours'] as num?)?.toDouble() ?? 0.0,
     projectIds: _parseProjectIds(m['project_ids']),
     createdAt: _parseDate(m['created_at']),
+    kindName: MonthlyTargetKind.parse(m['kind']).name,
+    clientId: switch (m['client_id']) {
+      final String id when id.isNotEmpty => id,
+      _ => null,
+    },
   );
 
   Map<String, dynamic> _dayOverrideToMap(String dateKey, String type) => {'item_id': dateKey, 'date': dateKey, 'override_type': type};
@@ -1984,6 +2150,7 @@ class PocketBaseSyncService {
     'is_archived': c.isArchived,
     'created_at': c.createdAt.toIso8601String(),
     'color_value': c.colorValue ?? 0,
+    'default_template_ids': c.defaultTemplateIds.join(','),
   };
 
   ClientModel _clientFromMap(Map<String, dynamic> m) => ClientModel(
@@ -2002,6 +2169,7 @@ class PocketBaseSyncService {
       final num v when v != 0 => v.toInt(),
       _ => null,
     },
+    defaultTemplateIds: _parseProjectIds(m['default_template_ids']),
   );
 
   // --- Project ↔ client link ---
@@ -2036,6 +2204,27 @@ class PocketBaseSyncService {
   StandaloneInvoiceModel _invoiceFromMap(Map<String, dynamic> m) {
     final data = _decodeJsonMap(m['data']);
     return StandaloneInvoiceModel.fromJson({...data, 'id': m['item_id'] as String? ?? data['id']});
+  }
+
+  // --- Invoice versions and report templates ---
+  Map<String, dynamic> _invoiceVersionToMap(InvoiceVersionModel v) => {
+    'item_id': v.id,
+    'invoice_id': v.invoiceId,
+    'version': v.version,
+    'created_at': v.createdAt.toIso8601String(),
+    'data': {...v.toJson(), 'localDir': ''},
+  };
+
+  InvoiceVersionModel _invoiceVersionFromMap(Map<String, dynamic> m) {
+    final data = _decodeJsonMap(m['data']);
+    return InvoiceVersionModel.fromJson({...data, 'id': m['item_id'] as String? ?? data['id'], 'localDir': ''});
+  }
+
+  Map<String, dynamic> _reportTemplateToMap(ReportTemplateModel t) => {'item_id': t.id, 'data': t.toJson()};
+
+  ReportTemplateModel _reportTemplateFromMap(Map<String, dynamic> m) {
+    final data = _decodeJsonMap(m['data']);
+    return ReportTemplateModel.fromJson({...data, 'id': m['item_id'] as String? ?? data['id']});
   }
 
   // --- Supplier profile (one user_settings record) ---

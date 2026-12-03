@@ -144,6 +144,19 @@ class SettingsRepository {
 
   Future<void> setClientMigrationOffered(bool value) => _box.put(AppConstants.clientMigrationOffered, value);
 
+  bool getReportTemplatesSeeded() => _box.get(AppConstants.reportTemplatesSeeded, defaultValue: false) as bool;
+
+  Future<void> setReportTemplatesSeeded(bool value) => _box.put(AppConstants.reportTemplatesSeeded, value);
+
+  /// Folder for archived invoice versions; empty means the default under the documents folder.
+  String getInvoiceArchiveRoot() => _box.get(AppConstants.invoiceArchiveRoot, defaultValue: '') as String;
+
+  Future<void> setInvoiceArchiveRoot(String path) => _box.put(AppConstants.invoiceArchiveRoot, path);
+
+  bool getTargetKindsMigrated() => _box.get(AppConstants.targetKindsMigrated, defaultValue: false) as bool;
+
+  Future<void> setTargetKindsMigrated(bool value) => _box.put(AppConstants.targetKindsMigrated, value);
+
   /// The stored profile, or one built from the pre-profile invoice settings
   /// (selected supplier, bank, issuer, file names) so nothing has to be re-typed.
   /// The fallback is dated at the epoch, so any profile from the server wins over it.

@@ -136,6 +136,12 @@ with **"Merge with the existing collections" ON** — with it off, the import re
 and deletes every collection that is not in the file. Until a file is imported, the app keeps that
 data on the device and syncs everything else.
 
+`pocketbase/pb_schema_billing_addon.json` (company colours and default attachments in `clients`, target
+kinds in `monthly_targets`, the new `invoice_versions` and `report_templates`) holds the full definitions
+of those four collections; import it the same way, with merge ON, **before** installing the app version
+that uses it, so the one-off migrations on the first start reach a server that already has the fields.
+`invoice_versions` has no update or delete rule on purpose: archived invoice versions are immutable.
+
 The schema includes API rules so authenticated users can list, view, update, and delete only their own records.
 
 ## Create an app user
@@ -375,6 +381,12 @@ kolekce. Nejdřív zálohuj server, pak soubor naimportuj v Settings -> Import c
 **zapnutým „Merge with the existing collections“** — vypnutá volba nahradí celé schéma a smaže
 všechny kolekce, které v souboru nejsou. Dokud soubor nenaimportuješ, aplikace si tato data drží
 v zařízení a synchronizuje vše ostatní.
+
+`pocketbase/pb_schema_billing_addon.json` (barvy a výchozí přílohy firem v `clients`, druhy cílů
+v `monthly_targets`, nové `invoice_versions` a `report_templates`) obsahuje úplné definice těchto čtyř
+kolekcí; naimportuj ho stejně, se zapnutým merge, a to **před** instalací verze aplikace, která ho
+používá, aby jednorázové převody při prvním spuštění zapsaly na server, který už nová pole má.
+`invoice_versions` záměrně nemá pravidlo pro úpravu ani mazání: archivované verze faktur jsou neměnné.
 
 Schéma obsahuje API pravidla, takže přihlášení uživatelé mohou číst, upravovat a mazat jen své vlastní záznamy.
 

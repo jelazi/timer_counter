@@ -35,6 +35,8 @@ class PdfReportService {
     12: 'Prosinec',
   };
 
+  static const Map<int, String> czechMonthsLower = _czechMonthsLower;
+
   static const Map<int, String> _czechMonthsLower = {
     1: 'leden',
     2: 'unor',
@@ -63,9 +65,13 @@ class PdfReportService {
     return (regular: pw.Font.ttf(regularData), bold: pw.Font.ttf(boldData));
   }
 
+  /// The original "režijní" report: English lessons reported as overhead.
+  static const overheadMergeRules = {'Angličtina': 'Režijní čas'};
+
   /// Process time entries for a given month and return structured data.
-  /// If [moveAnglictina] is true, entries with task name "Angličtina" are merged into "Režijní čas".
-  _ReportData _processEntries(DateTime monthStart, DateTime monthEnd, {bool moveAnglictina = false, List<String>? projectIds}) {
+  /// Tasks named in [taskRenames] are reported under the mapped name; [moveAnglictina] adds [overheadMergeRules].
+  _ReportData _processEntries(DateTime monthStart, DateTime monthEnd, {bool moveAnglictina = false, Map<String, String> taskRenames = const {}, List<String>? projectIds}) {
+    final renames = {...taskRenames, if (moveAnglictina) ...overheadMergeRules};
     var entries = timeEntryRepo.getByDateRange(monthStart, monthEnd);
     if (projectIds != null && projectIds.isNotEmpty) {
       entries = entries.where((e) => projectIds.contains(e.projectId)).toList();
@@ -82,9 +88,7 @@ class PdfReportService {
       final task = taskRepo.getById(entry.taskId);
       String taskName = task?.name ?? 'Unknown';
 
-      if (moveAnglictina && taskName == 'Angličtina') {
-        taskName = 'Režijní čas';
-      }
+      taskName = renames[taskName] ?? taskName;
 
       dayTaskMinutes.putIfAbsent(day, () => {});
       dayTaskMinutes[day]!.putIfAbsent(taskName, () => 0);
@@ -114,9 +118,9 @@ class PdfReportService {
   }
 
   /// Generate the monthly report PDF (table with days x tasks).
-  Future<Uint8List> generateReportPdf(DateTime monthStart, DateTime monthEnd, {bool moveAnglictina = false, List<String>? projectIds}) async {
+  Future<Uint8List> generateReportPdf(DateTime monthStart, DateTime monthEnd, {bool moveAnglictina = false, Map<String, String> taskRenames = const {}, List<String>? projectIds}) async {
     final fonts = await _loadFonts();
-    final data = _processEntries(monthStart, monthEnd, moveAnglictina: moveAnglictina, projectIds: projectIds);
+    final data = _processEntries(monthStart, monthEnd, moveAnglictina: moveAnglictina, taskRenames: taskRenames, projectIds: projectIds);
     final numDays = DateTime(data.year, data.month + 1, 0).day;
     final monthName = _czechMonths[data.month] ?? '${data.month}';
 

@@ -27,13 +27,14 @@ class ClientModelAdapter extends TypeAdapter<ClientModel> {
       isArchived: fields[9] == null ? false : fields[9] as bool,
       createdAt: fields[10] as DateTime,
       colorValue: (fields[11] as num?)?.toInt(),
+      defaultTemplateIds: fields[12] == null ? const [] : (fields[12] as List).cast<String>(),
     );
   }
 
   @override
   void write(BinaryWriter writer, ClientModel obj) {
     writer
-      ..writeByte(12)
+      ..writeByte(13)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -57,7 +58,9 @@ class ClientModelAdapter extends TypeAdapter<ClientModel> {
       ..writeByte(10)
       ..write(obj.createdAt)
       ..writeByte(11)
-      ..write(obj.colorValue);
+      ..write(obj.colorValue)
+      ..writeByte(12)
+      ..write(obj.defaultTemplateIds);
   }
 
   @override

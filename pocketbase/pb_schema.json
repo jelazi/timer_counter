@@ -593,6 +593,24 @@
                 "hidden": false,
                 "presentable": false,
                 "required": false
+            },
+            {
+                "id": "mt_kind0000",
+                "name": "kind",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false
+            },
+            {
+                "id": "mt_client00",
+                "name": "client_id",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false
             }
         ]
     },
@@ -909,6 +927,15 @@
                 "hidden": false,
                 "presentable": false,
                 "required": false
+            },
+            {
+                "id": "cl_deftpl00",
+                "name": "default_template_ids",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false
             }
         ]
     },
@@ -1193,6 +1220,135 @@
             },
             {
                 "id": "pss_data",
+                "name": "data",
+                "type": "json",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": true,
+                "maxSize": 2000000
+            }
+        ]
+    },
+    {
+        "id": "tc_invversion",
+        "name": "invoice_versions",
+        "type": "base",
+        "system": false,
+        "listRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "viewRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "createRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "updateRule": null,
+        "deleteRule": null,
+        "fields": [
+            {
+                "id": "iv_item_id00",
+                "name": "item_id",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": true,
+                "required": true
+            },
+            {
+                "id": "iv_user_rel0",
+                "name": "user",
+                "type": "relation",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": true,
+                "collectionId": "_pb_users_auth_",
+                "cascadeDelete": false,
+                "maxSelect": 1
+            },
+            {
+                "id": "iv_invoice00",
+                "name": "invoice_id",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": true
+            },
+            {
+                "id": "iv_version00",
+                "name": "version",
+                "type": "number",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false
+            },
+            {
+                "id": "iv_created00",
+                "name": "created_at",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false
+            },
+            {
+                "id": "iv_data00000",
+                "name": "data",
+                "type": "json",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": true,
+                "maxSize": 2000000
+            },
+            {
+                "id": "iv_files0000",
+                "name": "files",
+                "type": "file",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": false,
+                "maxSelect": 99,
+                "maxSize": 52428800,
+                "mimeTypes": [],
+                "thumbs": [],
+                "protected": true
+            }
+        ]
+    },
+    {
+        "id": "tc_reporttpl0",
+        "name": "report_templates",
+        "type": "base",
+        "system": false,
+        "listRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "viewRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "createRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "updateRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "deleteRule": "@request.auth.id != \"\" && user = @request.auth.id",
+        "fields": [
+            {
+                "id": "rt_item_id00",
+                "name": "item_id",
+                "type": "text",
+                "system": false,
+                "hidden": false,
+                "presentable": true,
+                "required": true
+            },
+            {
+                "id": "rt_user_rel0",
+                "name": "user",
+                "type": "relation",
+                "system": false,
+                "hidden": false,
+                "presentable": false,
+                "required": true,
+                "collectionId": "_pb_users_auth_",
+                "cascadeDelete": false,
+                "maxSelect": 1
+            },
+            {
+                "id": "rt_data00000",
                 "name": "data",
                 "type": "json",
                 "system": false,

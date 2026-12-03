@@ -273,5 +273,20 @@ void main() {
 
       expect(progress.remainingWorkDays, calculator.remainingWorkDays(monthStart: monthStart, hasWorkedToday: false));
     });
+
+    test('a company target counts the projects the resolver gives it, not its stored list', () async {
+      await makeEveryDayAWorkDay();
+      final now = DateTime.now();
+
+      final progress = calculator.progressFor(
+        [target(projectIds: const [])],
+        monthStart: DateTime(now.year, now.month, 1),
+        hoursPerProject: const {'p1': 10, 'p2': 5, 'p3': 99},
+        todayHoursPerProject: const {},
+        projectIdsOf: (_) => const {'p1', 'p2'},
+      ).single;
+
+      expect(progress.workedHours, 15);
+    });
   });
 }

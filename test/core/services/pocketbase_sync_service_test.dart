@@ -10,12 +10,14 @@ import 'package:timer_counter/core/services/pomodoro_engine.dart';
 import 'package:timer_counter/core/services/sync_ledger.dart';
 import 'package:timer_counter/data/models/category_model.dart';
 import 'package:timer_counter/data/models/client_model.dart';
+import 'package:timer_counter/data/models/invoice_version_model.dart';
 import 'package:timer_counter/data/models/invoice_settings.dart';
 import 'package:timer_counter/data/models/monthly_hours_target_model.dart';
 import 'package:timer_counter/data/models/pomodoro_session.dart';
 import 'package:timer_counter/data/models/pomodoro_settings.dart';
 import 'package:timer_counter/data/models/project_client_model.dart';
 import 'package:timer_counter/data/models/project_model.dart';
+import 'package:timer_counter/data/models/report_template_model.dart';
 import 'package:timer_counter/data/models/running_timer_model.dart';
 import 'package:timer_counter/data/models/standalone_invoice_model.dart';
 import 'package:timer_counter/data/models/supplier_profile.dart';
@@ -23,10 +25,12 @@ import 'package:timer_counter/data/models/task_model.dart';
 import 'package:timer_counter/data/models/time_entry_model.dart';
 import 'package:timer_counter/data/repositories/category_repository.dart';
 import 'package:timer_counter/data/repositories/client_repository.dart';
+import 'package:timer_counter/data/repositories/invoice_version_repository.dart';
 import 'package:timer_counter/data/repositories/monthly_hours_target_repository.dart';
 import 'package:timer_counter/data/repositories/pomodoro_repository.dart';
 import 'package:timer_counter/data/repositories/project_client_repository.dart';
 import 'package:timer_counter/data/repositories/project_repository.dart';
+import 'package:timer_counter/data/repositories/report_template_repository.dart';
 import 'package:timer_counter/data/repositories/running_timer_repository.dart';
 import 'package:timer_counter/data/repositories/settings_repository.dart';
 import 'package:timer_counter/data/repositories/standalone_invoice_repository.dart';
@@ -44,6 +48,9 @@ class FakePocketBase {
 
   /// Collections this server does not have, as on a server whose schema predates them.
   final Set<String> missingCollections = {};
+
+  /// Uploaded files by record id and stored file name.
+  final Map<String, Map<String, List<int>>> files = {};
 
   void seed(String collection, Map<String, dynamic> fields) {
     final id = 'pb${_nextId++}';
@@ -65,6 +72,13 @@ class FakePocketBase {
 
   Future<http.Response> _handle(http.Request request) async {
     final segments = request.url.pathSegments;
+    if (segments.length == 3 && segments[0] == 'api' && segments[1] == 'files' && segments[2] == 'token') {
+      return _json(200, {'token': 'file-token'});
+    }
+    if (segments.length == 5 && segments[0] == 'api' && segments[1] == 'files') {
+      final bytes = request.url.queryParameters['token'] == 'file-token' ? (files[segments[3]]?[segments[4]]) : null;
+      return bytes == null ? _json(404, {'message': 'Not found'}) : http.Response.bytes(bytes, 200);
+    }
     if (segments.length < 4 || segments[0] != 'api' || segments[1] != 'collections' || segments[3] != 'records') {
       return _json(404, {'message': 'Not found'});
     }
@@ -91,7 +105,9 @@ class FakePocketBase {
         });
       case 'POST':
         final id = 'pb${_nextId++}';
-        records[id] = {'id': id, 'collectionName': collection, ...jsonDecode(request.body) as Map<String, dynamic>};
+        final multipart = request.headers['content-type']?.startsWith('multipart/form-data') ?? false;
+        final body = multipart ? _parseMultipart(request, id) : jsonDecode(request.body) as Map<String, dynamic>;
+        records[id] = {'id': id, 'collectionName': collection, ...body};
         return _json(200, records[id]!);
       case 'PATCH':
         final existing = records[recordId];
@@ -103,6 +119,33 @@ class FakePocketBase {
         return http.Response('', 204);
     }
     return _json(405, {'message': 'Method not allowed'});
+  }
+
+  /// The JSON payload of a PocketBase multipart create; files are kept under stored names like PocketBase's
+  /// `name_<10 random chars>.ext` and listed in the record's `files` field.
+  Map<String, dynamic> _parseMultipart(http.Request request, String recordId) {
+    final boundary = RegExp(r'boundary=(.+)$').firstMatch(request.headers['content-type']!)!.group(1)!;
+    final raw = latin1.decode(request.bodyBytes);
+    var body = <String, dynamic>{};
+    final stored = <String>[];
+    for (final part in raw.split('--$boundary')) {
+      final split = part.indexOf('\r\n\r\n');
+      if (split < 0) continue;
+      final headers = part.substring(0, split);
+      var content = part.substring(split + 4);
+      if (content.endsWith('\r\n')) content = content.substring(0, content.length - 2);
+      final name = RegExp(r'name="([^"]*)"').firstMatch(headers)?.group(1);
+      final filename = RegExp(r'filename="([^"]*)"').firstMatch(headers)?.group(1);
+      if (filename != null) {
+        final dot = filename.lastIndexOf('.');
+        final storedName = '${filename.substring(0, dot)}_abcdefghij${filename.substring(dot)}';
+        (files[recordId] ??= {})[storedName] = latin1.encode(content);
+        stored.add(storedName);
+      } else if (name == '@jsonPayload') {
+        body = jsonDecode(utf8.decode(latin1.encode(content))) as Map<String, dynamic>;
+      }
+    }
+    return {...body, 'files': stored};
   }
 
   static http.Response _json(int status, Map<String, dynamic> body) => http.Response(jsonEncode(body), status, headers: {'content-type': 'application/json'});
@@ -127,6 +170,8 @@ void main() {
   late ProjectClientRepository projectClients;
   late StandaloneInvoiceRepository invoices;
   late PomodoroRepository pomodoro;
+  late InvoiceVersionRepository versions;
+  late ReportTemplateRepository templates;
 
   setUpAll(() {
     Hive.registerAdapter(CategoryModelAdapter());
@@ -139,6 +184,8 @@ void main() {
     Hive.registerAdapter(StandaloneInvoiceModelAdapter());
     Hive.registerAdapter(ClientModelAdapter());
     Hive.registerAdapter(ProjectClientModelAdapter());
+    Hive.registerAdapter(InvoiceVersionModelAdapter());
+    Hive.registerAdapter(ReportTemplateModelAdapter());
   });
 
   setUp(() async {
@@ -156,6 +203,8 @@ void main() {
     projectClients = ProjectClientRepository();
     invoices = StandaloneInvoiceRepository();
     pomodoro = PomodoroRepository();
+    versions = InvoiceVersionRepository();
+    templates = ReportTemplateRepository();
     for (final init in [
       settings.init,
       timeEntries.init,
@@ -168,6 +217,8 @@ void main() {
       projectClients.init,
       invoices.init,
       pomodoro.init,
+      versions.init,
+      templates.init,
     ]) {
       await init();
     }
@@ -194,6 +245,8 @@ void main() {
     projectClientRepo: projectClients,
     invoiceRepo: invoices,
     pomodoroRepo: pomodoro,
+    versionRepo: versions,
+    templateRepo: templates,
     httpClientFactory: server.client,
   );
 
@@ -398,6 +451,96 @@ void main() {
       expect(clients.getById('c1'), client('c1'));
       expect(projectClients.getById('l1'), link('l1'));
       expect(invoices.getById('i1'), invoice('i1'));
+    });
+
+    test('report templates travel through the server', () async {
+      final template = ReportTemplateModel(
+        id: 'tpl',
+        name: 'Režijní',
+        typeName: ReportType.mergedTasks.name,
+        filenamePattern: 'r_{month}',
+        mergeRules: const {'Angličtina': 'Režijní čas'},
+        createdAt: DateTime(2026, 12, 1),
+      );
+      final source = createService();
+      await templates.add(template);
+      await source.pushReportTemplate(template);
+
+      await templates.deleteAll();
+      await settings.setPocketBaseSyncLedger('');
+      final result = await createService().downloadAll();
+
+      expect(result.error, isNull);
+      expect(templates.getById('tpl'), template);
+    });
+
+    test('an invoice version goes up with its files, another device gets the record and downloads the files', () async {
+      final dir = Directory('${tempDir.path}/v1')..createSync();
+      File('${dir.path}/faktura.pdf').writeAsBytesSync([37, 80, 68, 70, 0, 255]);
+      final version = InvoiceVersionModel(
+        id: 'v1',
+        invoiceId: 'i1',
+        version: 1,
+        createdAt: DateTime(2026, 12, 1),
+        invoiceJson: const {'invoiceNumber': 13},
+        fileNames: const ['faktura.pdf'],
+        localDir: dir.path,
+      );
+      await versions.add(version);
+      await createService().pushInvoiceVersion(version);
+
+      expect(server.record('invoice_versions', 'v1')?['files'], ['faktura_abcdefghij.pdf']);
+      expect(savedLedger().pendingCount, 0);
+
+      await versions.clear();
+      await settings.setPocketBaseSyncLedger('');
+      final other = createService();
+      final result = await other.downloadAll();
+      final arrived = versions.getById('v1')!;
+
+      expect(result.error, isNull);
+      expect(arrived.invoiceJson['invoiceNumber'], 13);
+      expect(arrived.localDir, isEmpty, reason: 'the folder belongs to the device that issued it');
+      expect(await other.downloadInvoiceVersionFile(arrived, 'faktura.pdf'), [37, 80, 68, 70, 0, 255]);
+    });
+
+    test('a version issued offline is uploaded with its files once the server is reachable', () async {
+      final dir = Directory('${tempDir.path}/v2')..createSync();
+      File('${dir.path}/a.pdf').writeAsBytesSync([1, 2, 3]);
+      final version = InvoiceVersionModel(id: 'v2', invoiceId: 'i1', version: 2, createdAt: DateTime(2026, 12, 1), fileNames: const ['a.pdf'], localDir: dir.path);
+      await versions.add(version);
+      server.rejectWrites = true;
+      final service = createService();
+      await service.pushInvoiceVersion(version);
+      expect(savedLedger().pendingOp('invoice_versions', 'v2'), PendingOp.upsert);
+
+      server.rejectWrites = false;
+      await service.downloadAll();
+
+      expect(server.record('invoice_versions', 'v2')?['files'], ['a_abcdefghij.pdf']);
+      expect(savedLedger().pendingCount, 0);
+    });
+
+    test('a company target keeps its kind and company through the server', () async {
+      final source = createService();
+      final target = MonthlyHoursTargetModel(
+        id: 't1',
+        name: 'Medutech',
+        targetHours: 120,
+        projectIds: const [],
+        createdAt: DateTime(2026, 12, 1),
+        kindName: MonthlyTargetKind.company.name,
+        clientId: 'c1',
+      );
+      await monthlyTargets.add(target);
+      await source.pushMonthlyTarget(target);
+
+      await monthlyTargets.deleteAll();
+      await settings.setPocketBaseSyncLedger('');
+      final result = await createService().downloadAll();
+
+      expect(result.error, isNull);
+      expect(monthlyTargets.getById('t1'), target);
     });
 
     test('a chosen client colour travels through the server, an unchosen one stays unset', () async {

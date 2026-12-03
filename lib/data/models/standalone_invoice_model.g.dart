@@ -76,13 +76,18 @@ class StandaloneInvoiceModelAdapter extends TypeAdapter<StandaloneInvoiceModel> 
       invoiceType: fields[18] == null ? 'standalone' : fields[18] as String,
       sourceProjectIds: fields[19] == null ? const [] : (fields[19] as List).cast<String>(),
       clientId: fields[20] as String?,
+      statusName: fields[21] == null ? 'issued' : fields[21] as String,
+      periodStart: fields[22] as DateTime?,
+      periodEnd: fields[23] as DateTime?,
+      attachmentTemplateIds: fields[24] == null ? const [] : (fields[24] as List).cast<String>(),
+      currentVersion: fields[25] == null ? 0 : (fields[25] as num).toInt(),
     );
   }
 
   @override
   void write(BinaryWriter writer, StandaloneInvoiceModel obj) {
     writer
-      ..writeByte(21)
+      ..writeByte(26)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -124,7 +129,17 @@ class StandaloneInvoiceModelAdapter extends TypeAdapter<StandaloneInvoiceModel> 
       ..writeByte(19)
       ..write(obj.sourceProjectIds)
       ..writeByte(20)
-      ..write(obj.clientId);
+      ..write(obj.clientId)
+      ..writeByte(21)
+      ..write(obj.statusName)
+      ..writeByte(22)
+      ..write(obj.periodStart)
+      ..writeByte(23)
+      ..write(obj.periodEnd)
+      ..writeByte(24)
+      ..write(obj.attachmentTemplateIds)
+      ..writeByte(25)
+      ..write(obj.currentVersion);
   }
 
   @override

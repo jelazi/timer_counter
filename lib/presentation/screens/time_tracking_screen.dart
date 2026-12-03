@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/services/earnings.dart';
 import '../../core/services/monthly_target_calculator.dart';
+import '../../core/services/monthly_target_scope.dart';
 import '../../core/utils/calendar_day.dart';
 import '../../core/utils/company_directory.dart';
 import '../../core/utils/time_formatter.dart';
@@ -21,6 +22,7 @@ import '../blocs/timer/timer_event.dart';
 import '../blocs/timer/timer_state.dart';
 import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
+import '../widgets/monthly_target_mark.dart';
 import '../widgets/pomodoro_card.dart';
 import '../widgets/time_entry_list_item.dart';
 
@@ -597,8 +599,8 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
     final remainingSeconds = expectedSeconds - workedSeconds;
     final isOvertime = remainingSeconds < 0;
 
-    // Calculate monthly-target-based daily need
-    final monthlyDailyNeeded = _calculateMonthlyDailyNeeded(context);
+    final companies = watchCompanies(context);
+    final monthlyProgress = _calculateMonthlyProgress(context, companies).where((item) => item.dailyNeeded > 0);
 
     final iconWidget = Container(
       padding: const EdgeInsets.all(12),
@@ -641,17 +643,6 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
         Text(tr('time_tracking.expected_today'), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6))),
         const SizedBox(height: 4),
         Text('${expectedHours.toStringAsFixed(1)}h', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500)),
-        if (monthlyDailyNeeded > 0) ...[
-          const SizedBox(height: 2),
-          Text(
-            tr('time_tracking.needed_per_day_month', namedArgs: {'hours': monthlyDailyNeeded.toStringAsFixed(1)}),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: monthlyDailyNeeded > expectedHours ? Colors.orange : Theme.of(context).colorScheme.tertiary,
-              fontWeight: FontWeight.w500,
-              fontSize: 11,
-            ),
-          ),
-        ],
       ],
     );
 
@@ -669,6 +660,7 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
     final divider = Container(width: 1, height: 40, color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2));
 
     final projectOf = context.read<ProjectRepository>().getById;
+    final monthlyNeeds = _buildMonthlyDailyNeeds(context, monthlyProgress, companies, projectOf, expectedHours);
     final runningEarned = Earnings.ofRunning(timerState.runningTimers, projectOf);
     final todayEarned = Earnings.ofEntries(timerState.todayEntries, projectOf) + runningEarned;
     final monthEarned = Earnings.ofEntries(context.read<TimeEntryRepository>().getThisMonth(), projectOf) + runningEarned;
@@ -731,30 +723,37 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
                       Expanded(child: earnedColumn),
                     ],
                   ),
+                  monthlyNeeds,
                 ],
               );
             }
 
             // Wide layout (tablets / desktop) — original design
-            return Row(
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                iconWidget,
-                const SizedBox(width: 16),
-                totalTodayColumn,
-                const SizedBox(width: 24),
-                divider,
-                const SizedBox(width: 24),
-                earnedColumn,
-                if (expectedHours > 0) ...[
-                  const SizedBox(width: 24),
-                  divider,
-                  const SizedBox(width: 24),
-                  remainingColumn,
-                  const SizedBox(width: 24),
-                  expectedColumn,
-                  const Spacer(),
-                  progressWidget,
-                ],
+                Row(
+                  children: [
+                    iconWidget,
+                    const SizedBox(width: 16),
+                    totalTodayColumn,
+                    const SizedBox(width: 24),
+                    divider,
+                    const SizedBox(width: 24),
+                    earnedColumn,
+                    if (expectedHours > 0) ...[
+                      const SizedBox(width: 24),
+                      divider,
+                      const SizedBox(width: 24),
+                      remainingColumn,
+                      const SizedBox(width: 24),
+                      expectedColumn,
+                      const Spacer(),
+                      progressWidget,
+                    ],
+                  ],
+                ),
+                monthlyNeeds,
               ],
             );
           },
@@ -763,14 +762,58 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
     );
   }
 
-  /// Calculates the combined daily hours needed to meet all monthly targets.
-  /// Returns 0 if no targets or all targets already met.
-  double _calculateMonthlyDailyNeeded(BuildContext context) {
+  Widget _buildMonthlyDailyNeeds(
+    BuildContext context,
+    Iterable<MonthlyTargetProgress> progress,
+    CompanyDirectory companies,
+    ProjectModel? Function(String) projectOf,
+    double expectedHours,
+  ) {
+    if (progress.isEmpty) return const SizedBox.shrink();
+    final dailyNeeded = combinedDailyNeed(progress, companies);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (dailyNeeded != null)
+            Text(
+              tr('time_tracking.needed_per_day_month', namedArgs: {'hours': dailyNeeded.toStringAsFixed(1)}),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: dailyNeeded > expectedHours ? Colors.orange : theme.colorScheme.tertiary,
+                fontWeight: FontWeight.w500,
+                fontSize: 11,
+              ),
+            ),
+          const SizedBox(height: 4),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: 12,
+              children: [
+                for (final item in progress)
+                  Row(
+                    spacing: 6,
+                    children: [
+                      MonthlyTargetMark(target: item.target, companies: companies, projectOf: projectOf),
+                      Text('${item.target.name} · ${item.dailyNeeded.toStringAsFixed(1)}h', style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<MonthlyTargetProgress> _calculateMonthlyProgress(BuildContext context, CompanyDirectory companies) {
     final targetRepo = context.read<MonthlyHoursTargetRepository>();
     final timeEntryRepo = context.read<TimeEntryRepository>();
     final settingsRepo = context.read<SettingsRepository>();
     final targets = targetRepo.getAll();
-    if (targets.isEmpty) return 0;
+    if (targets.isEmpty) return const [];
 
     final now = DateTime.now();
     final monthStart = DateTime(now.year, now.month, 1);
@@ -804,13 +847,13 @@ class _TimeTrackingScreenState extends State<TimeTrackingScreen> {
       }
     }
 
-    // Each target spreads its own remaining hours over its own work days, so a
-    // context that does not work today contributes nothing to today's figure.
-    final progressList = MonthlyTargetCalculator(
-      settingsRepo,
-    ).progressFor(targets, monthStart: monthStart, hoursPerProject: hoursPerProject, todayHoursPerProject: todayHoursPerProject);
-
-    return progressList.fold(0.0, (sum, progress) => sum + progress.dailyNeeded);
+    return MonthlyTargetCalculator(settingsRepo).progressFor(
+      targets,
+      monthStart: monthStart,
+      hoursPerProject: hoursPerProject,
+      todayHoursPerProject: todayHoursPerProject,
+      projectIdsOf: (target) => targetProjectIds(target, companies),
+    );
   }
 }
 

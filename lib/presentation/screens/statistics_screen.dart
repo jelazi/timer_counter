@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/services/monthly_target_calculator.dart';
+import '../../core/services/monthly_target_scope.dart';
 import '../../core/utils/calendar_day.dart';
 import '../../core/utils/company_directory.dart';
 import '../../core/utils/platform_utils.dart';
@@ -26,6 +27,7 @@ import '../blocs/timer/timer_bloc.dart';
 import '../blocs/timer/timer_state.dart';
 import '../widgets/company_marks.dart';
 import '../widgets/desktop/pane_header.dart';
+import '../widgets/monthly_target_mark.dart';
 
 class StatisticsScreen extends StatefulWidget {
   const StatisticsScreen({super.key});
@@ -883,6 +885,8 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
     final settingsRepo = context.read<SettingsRepository>();
     final targets = targetRepo.getAll();
     if (targets.isEmpty) return const SizedBox.shrink();
+    final companies = watchCompanies(context);
+    final projectOf = context.read<ProjectRepository>().getById;
 
     // Calculate hours per project from the statistics entries
     final timeEntryRepo = context.read<TimeEntryRepository>();
@@ -910,9 +914,13 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       todayHoursPerProject.update(entry.key, (val) => val + entry.value / 3600.0, ifAbsent: () => entry.value / 3600.0);
     }
 
-    final progressList = MonthlyTargetCalculator(
-      settingsRepo,
-    ).progressFor(targets, monthStart: dates.$1, hoursPerProject: hoursPerProject, todayHoursPerProject: todayHoursPerProject);
+    final progressList = MonthlyTargetCalculator(settingsRepo).progressFor(
+      targets,
+      monthStart: dates.$1,
+      hoursPerProject: hoursPerProject,
+      todayHoursPerProject: todayHoursPerProject,
+      projectIdsOf: (target) => targetProjectIds(target, companies),
+    );
 
     return SizedBox(
       height: 64,
@@ -943,7 +951,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               children: [
                 Row(
                   children: [
-                    Icon(isComplete ? Icons.check_circle : Icons.track_changes, size: 14, color: isComplete ? Colors.green : Theme.of(context).colorScheme.primary),
+                    MonthlyTargetMark(target: target, companies: companies, projectOf: projectOf),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -952,6 +960,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (isComplete) ...[const Icon(Icons.check_circle, size: 14, color: Colors.green), const SizedBox(width: 4)],
                     Text(
                       '${workedHours.toStringAsFixed(1)}/${progressItem.targetHours.toStringAsFixed(0)}h',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 10, color: isComplete ? Colors.green : null),

@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/services/monthly_target_scope.dart';
 import '../../core/services/pocketbase_sync_service.dart';
 import '../../data/models/monthly_hours_target_model.dart';
 import '../../data/models/work_day_schedule.dart';
@@ -10,6 +11,9 @@ import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../widgets/day_overrides_calendar.dart';
 import '../widgets/app_switch_tile.dart';
+import '../widgets/company_marks.dart';
+import '../widgets/monthly_target_mark.dart';
+import '../widgets/monthly_target_project_chips.dart';
 
 /// Schedule, days off and month goals of a single work context.
 ///
@@ -68,9 +72,10 @@ class _WorkContextScreenState extends State<WorkContextScreen> {
   @override
   Widget build(BuildContext context) {
     final isMobile = MediaQuery.of(context).size.width < 600;
+    final editLabel = tr(_target.kind == MonthlyTargetKind.custom ? 'work_contexts.edit_basics' : 'monthly_targets.edit_target');
 
     return Scaffold(
-      appBar: AppBar(title: Text(_target.name), actions: [IconButton(icon: const Icon(Icons.edit), tooltip: tr('work_contexts.edit_basics'), onPressed: _editBasics)]),
+      appBar: AppBar(title: Text(_target.name), actions: [IconButton(icon: const Icon(Icons.edit), tooltip: editLabel, onPressed: _editBasics)]),
       body: SingleChildScrollView(
         padding: EdgeInsets.all(isMobile ? 16 : 24),
         child: Column(
@@ -91,7 +96,8 @@ class _WorkContextScreenState extends State<WorkContextScreen> {
 
   Widget _buildSummaryCard(BuildContext context) {
     final projectRepo = context.read<ProjectRepository>();
-    final projectNames = _target.projectIds.map((id) => projectRepo.getById(id)?.name ?? id).join(', ');
+    final companies = watchCompanies(context);
+    final projectNames = targetProjectIds(_target, companies).map((id) => projectRepo.getById(id)?.name ?? id).join(', ');
 
     return Card(
       child: Padding(
@@ -101,7 +107,7 @@ class _WorkContextScreenState extends State<WorkContextScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.track_changes, color: Theme.of(context).colorScheme.primary),
+                MonthlyTargetMark(target: _target, companies: companies, projectOf: projectRepo.getById),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(_target.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
@@ -325,17 +331,28 @@ class _WorkContextScreenState extends State<WorkContextScreen> {
   Future<void> _editBasics() async {
     final projectRepo = context.read<ProjectRepository>();
     final targetRepo = context.read<MonthlyHoursTargetRepository>();
+    final companies = readCompanies(context);
+    final isCustom = _target.kind == MonthlyTargetKind.custom;
     final allProjects = projectRepo.getActive();
+    final projectIds = targetProjectIds(_target, companies);
+    final projectId = projectIds.firstOrNull;
+    final companyId = _target.clientId;
+    final scopeName = switch (_target.kind) {
+      MonthlyTargetKind.company => companyId == null ? null : companies.clientById(companyId)?.name,
+      MonthlyTargetKind.project => projectId == null ? null : projectRepo.getById(projectId)?.name,
+      MonthlyTargetKind.custom => null,
+    };
 
     final nameController = TextEditingController(text: _target.name);
-    final hoursController = TextEditingController(text: _target.targetHours.toStringAsFixed(0));
-    final selectedProjectIds = List<String>.from(_target.projectIds);
+    final hoursController = TextEditingController(text: _target.targetHours.toString());
+    var selectedProjectIds = projectIds;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(tr('work_contexts.edit_basics')),
+          title: Text(tr(isCustom ? 'work_contexts.edit_basics' : 'monthly_targets.edit_target')),
+          scrollable: true,
           content: SizedBox(
             width: 450,
             child: Column(
@@ -347,36 +364,26 @@ class _WorkContextScreenState extends State<WorkContextScreen> {
                 TextField(
                   controller: hoursController,
                   decoration: InputDecoration(labelText: tr('monthly_targets.target_hours'), suffixText: 'h'),
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 ),
                 const SizedBox(height: 16),
-                Text(tr('monthly_targets.select_projects'), style: Theme.of(ctx).textTheme.titleSmall),
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 200),
-                  child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: allProjects.map((project) {
-                        final isSelected = selectedProjectIds.contains(project.id);
-                        return FilterChip(
-                          label: Text(project.name),
-                          selected: isSelected,
-                          selectedColor: Color(project.colorValue).withValues(alpha: 0.3),
-                          avatar: CircleAvatar(backgroundColor: Color(project.colorValue), radius: 6),
-                          onSelected: (selected) => setDialogState(() {
-                            if (selected) {
-                              selectedProjectIds.add(project.id);
-                            } else {
-                              selectedProjectIds.remove(project.id);
-                            }
-                          }),
-                        );
-                      }).toList(),
-                    ),
+                if (isCustom) ...[
+                  Text(tr('monthly_targets.select_projects'), style: Theme.of(ctx).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  MonthlyTargetProjectChips(
+                    projects: allProjects,
+                    companies: companies,
+                    selectedProjectIds: selectedProjectIds,
+                    onChanged: (ids) => setDialogState(() => selectedProjectIds = ids),
                   ),
-                ),
+                ] else
+                  Row(
+                    children: [
+                      MonthlyTargetMark(target: _target, companies: companies, projectOf: projectRepo.getById),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text('${tr('monthly_targets.kind_${_target.kind.name}')} · ${scopeName ?? _target.name}')),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -391,9 +398,9 @@ class _WorkContextScreenState extends State<WorkContextScreen> {
     if (saved != true) return;
     final name = nameController.text.trim();
     final hours = double.tryParse(hoursController.text.replaceAll(',', '.')) ?? 0;
-    if (name.isEmpty || hours <= 0 || selectedProjectIds.isEmpty) return;
+    if (name.isEmpty || !hours.isFinite || hours <= 0 || (isCustom && selectedProjectIds.isEmpty)) return;
 
-    final updated = _target.copyWith(name: name, targetHours: hours, projectIds: selectedProjectIds);
+    final updated = _target.copyWith(name: name, targetHours: hours, projectIds: isCustom ? selectedProjectIds.toList() : null);
     await targetRepo.update(updated);
     await _sync?.pushMonthlyTarget(updated);
     if (mounted) setState(() => _target = updated);

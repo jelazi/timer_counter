@@ -16,13 +16,15 @@ class MonthlyHoursTargetModelAdapter extends TypeAdapter<MonthlyHoursTargetModel
       targetHours: (fields[2] as num?)?.toDouble() ?? 0.0,
       projectIds: (fields[3] as List?)?.cast<String>() ?? [],
       createdAt: fields[4] as DateTime,
+      kindName: fields[5] == null ? 'custom' : fields[5] as String,
+      clientId: fields[6] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, MonthlyHoursTargetModel obj) {
     writer
-      ..writeByte(5)
+      ..writeByte(7)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -32,7 +34,11 @@ class MonthlyHoursTargetModelAdapter extends TypeAdapter<MonthlyHoursTargetModel
       ..writeByte(3)
       ..write(obj.projectIds)
       ..writeByte(4)
-      ..write(obj.createdAt);
+      ..write(obj.createdAt)
+      ..writeByte(5)
+      ..write(obj.kindName)
+      ..writeByte(6)
+      ..write(obj.clientId);
   }
 
   @override
